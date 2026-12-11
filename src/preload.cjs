@@ -3,6 +3,15 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('streamBridge', {
+  preferences: value => ipcRenderer.invoke('streambridge:preferences', value),
+  pickVideo: () => ipcRenderer.invoke('streambridge:pick-video'),
+  upload: () => ipcRenderer.invoke('streambridge:upload'),
+  addTask: input => ipcRenderer.invoke('streambridge:add-task', input),
+  addTarget: input => ipcRenderer.invoke('streambridge:add-target', input),
+  control: input => ipcRenderer.invoke('streambridge:control', input),
+  onProgress(callback) {
+    ipcRenderer.on('streambridge:progress', (_event, percent) => callback(percent));
+  },
   chooseKey: () => ipcRenderer.invoke('streambridge:choose-key'),
   connect: input => ipcRenderer.invoke('streambridge:connect', input),
   trust: challenge => ipcRenderer.invoke('streambridge:trust', challenge),

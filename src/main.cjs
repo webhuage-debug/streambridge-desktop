@@ -5,6 +5,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { Connection } = require('./connection.cjs');
+const { extensions } = require('./workspace.cjs');
 
 const page = path.join(__dirname, 'index.html');
 let window;
@@ -46,6 +47,45 @@ async function withBackend(fn) {
 }
 
 function registerHandlers() {
+  const prefs = path.join(app.getPath('userData'), 'preferences.json');
+  const preferences = value => ({
+    theme: ['light', 'dark'].includes(value?.theme) ? value.theme : 'system',
+    interval: ['0','15','30','60'].includes(value?.interval) ? value.interval : '15'
+  });
+  handler('preferences', async value => {
+    if (value) {
+      const settings = preferences(value);
+      await fs.writeFile(prefs, JSON.stringify(settings));
+      return settings;
+    }
+    try { return preferences(JSON.parse(await fs.readFile(prefs, 'utf8'))); }
+    catch { return preferences(); }
+  });
+  handler('pick-video', () => withBackend(async backend => {
+    if (!backend.authorized) return { kind: 'login-required' };
+    const choice = await dialog.showOpenDialog(window, {
+      title: '选择上传的视频', properties: ['openFile'], filters: [{ name: '视频', extensions }]
+    });
+    if (choice.canceled) return null;
+    const file = choice.filePaths[0];
+    const stat = await fs.stat(file);
+    if (!stat.isFile() || !stat.size || !extensions.includes(path.extname(file).slice(1).toLowerCase())) {
+      throw new Error('请选择有效的视频文件。');
+    }
+    backend.selected = { name: path.basename(file), path: file, size: stat.size };
+    return { name: backend.selected.name, size: stat.size };
+  }));
+  handler('upload', () => withBackend(async backend => {
+    if (!backend.selected) throw new Error('请先选择视频。');
+    const data = await backend.operate('upload', backend.selected, percent => {
+      if (backend === connection.backend && !window.isDestroyed()) window.webContents.send('streambridge:progress', percent);
+    });
+    backend.selected = null;
+    return data;
+  }));
+  for (const action of ['add-task', 'add-target', 'control']) {
+    handler(action, input => withBackend(backend => backend.operate(action, input)));
+  }
   handler('choose-key', async () => {
     const selected = await dialog.showOpenDialog(window, { title: '选择 SSH 私钥', properties: ['openFile'] });
     if (selected.canceled) return null;
@@ -73,6 +113,7 @@ function registerHandlers() {
   handler('trust', id => connection.trust(id));
   handler('cancel-trust', () => { connection.clearChallenge(); });
   handler('login', input => withBackend(backend => {
+    backend.selected = null;
     if (input?.totp) {
       const totp = secret(input.totp, 6);
       if (!/^\d{6}$/.test(totp)) throw new Error('请输入 6 位验证码。');

@@ -11,13 +11,22 @@
 <body>
   <header class="appbar">
     <div class="top"><strong><span class="mark" aria-hidden="true">S</span>StreamBridge</strong><span id="connection" class="badge">未连接</span></div>
-    <nav aria-label="工作区"><span aria-current="page">仪表盘</span></nav>
+    <nav aria-label="工作区">
+      <button data-page="home" aria-current="page"><svg viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>仪表盘</button>
+      <button data-page="media"><svg viewBox="0 0 24 24"><path d="M3 18V5h7l2 3h9v3M3 19l3-8h16l-3 8z"/></svg>素材上传</button>
+      <button data-page="tasks"><svg viewBox="0 0 24 24"><path d="M3 5h17M3 12h7M3 19h7M14 11l7 4.5-7 4.5z"/></svg>直播任务</button>
+      <button data-page="targets"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>推流目标</button>
+      <button data-page="logs"><svg viewBox="0 0 24 24"><path d="M5 3h14v18H5zM9 8h6M9 12h6M9 16h4"/></svg>日志</button>
+      <button data-page="settings"><svg viewBox="0 0 24 24"><path d="M2 7h3m6 0h11M2 17h11m6 0h3"/><circle cx="8" cy="7" r="3"/><circle cx="16" cy="17" r="3"/></svg>设置</button>
+    </nav>
   </header>
   <main>
-    <header class="title"><div><h1>仪表盘</h1><p>连接 VPS，查看 StreamBridge 后台状态。</p></div><span class="badge">开发预览</span></header>
+    <header class="title"><div><h1 id="page-title">仪表盘</h1><p id="subtitle"></p></div><span class="badge">v0.2.0 · 开发预览</span></header>
     <p id="message" role="alert" hidden></p>
+    <div class="panel syncbar" id="gate" hidden><p id="gate-text"></p><button class="primary" data-go="home" id="gate-action">去连接</button></div>
+    <div data-view="home">
     <section id="connection-panel" class="panel">
-      <h2>连接已有 VPS</h2>
+      <h2>连接已部署的 VPS</h2>
       <form id="connection-form">
         <div class="fields">
           <label>服务器 IP 或域名<input name="host" maxlength="253" placeholder="192.0.2.40" required></label>
@@ -58,6 +67,7 @@
         <div class="metric"><span>直播源</span><strong id="source-count">—</strong></div>
         <div class="metric"><span>正在直播的源</span><strong id="live-count">—</strong></div>
         <div class="metric"><span>直播源转推</span><strong id="relay-count">—</strong></div>
+        <div class="metric"><span>视频任务运行中</span><strong id="video-count">—</strong></div>
       </div>
       <div class="columns">
         <section class="panel"><h2>服务器资源</h2><dl class="resources">
@@ -67,6 +77,70 @@
         <section class="panel"><h2>近期事件</h2><ul id="events"></ul></section>
       </div>
     </section>
+    </div>
+    <div data-view="media" hidden>
+      <section class="panel">
+        <h2>上传到 VPS</h2>
+        <div class="upload-box">
+          <svg viewBox="0 0 24 24"><path d="M12 16V3M7 8l5-5 5 5M3 14v6h18v-6"/></svg>
+          <strong id="selected-file">选择本机视频文件</strong>
+          <p>支持 MP4、MOV、MKV、FLV、AVI、TS、WebM 和 M4V</p>
+          <div class="actions"><button id="pick-video">选择视频</button><button class="primary" id="upload-video">开始上传</button></div>
+          <progress hidden id="progress" max="100" value="0"></progress>
+        </div>
+      </section>
+      <section class="panel"><h2>本次连接上传的素材</h2><div id="uploads"></div></section>
+    </div>
+    <div data-view="tasks" hidden>
+      <section class="panel">
+        <div class="syncbar"><h2>新建视频任务</h2><div class="actions"><button data-go="media">上传素材</button><button data-go="targets">管理目标</button></div></div>
+        <form id="task-form">
+          <fieldset id="task-fields" class="fields" disabled>
+            <label>任务名称<input name="name" maxlength="100" required placeholder="输入任务名称"></label>
+            <label>播放方式<select name="loop"><option value="off">播放一次</option><option value="on">循环播放</option></select></label>
+            <label>视频素材<select id="asset" name="asset" required></select></label>
+            <label>推流目标<select id="target" name="target" required></select></label>
+          </fieldset>
+          <div class="actions"><button class="primary" id="create-task">创建任务</button><span class="muted">创建后需手动启动推流。</span></div>
+        </form>
+      </section>
+      <section class="panel"><div class="syncbar"><h2>直播任务列表</h2><button data-sync>刷新列表</button></div><div id="tasks"></div></section>
+    </div>
+    <div data-view="targets" hidden>
+      <section class="panel">
+        <h2>添加平台账号</h2>
+        <form id="target-form">
+          <fieldset class="fields" id="target-fields" disabled>
+            <label>目标名称<input name="name" required maxlength="100" placeholder="如 YouTube 主频道"></label>
+            <label>推流地址<input name="url" required maxlength="2048" placeholder="rtmps://服务器地址/应用名"></label>
+            <label class="wide">流密钥<input name="key" type="password" autocomplete="new-password" required maxlength="4096" placeholder="从直播平台获取"></label>
+          </fieldset>
+          <div class="actions"><button class="primary" id="create-target">添加目标</button><span class="muted" id="permission">由后台管理员添加，流密钥保存在 VPS 上。</span></div>
+        </form>
+      </section>
+      <section class="panel"><div class="syncbar"><h2>推流目标列表</h2><button data-sync>刷新列表</button></div><div id="targets"></div></section>
+    </div>
+    <div data-view="logs" hidden>
+      <section class="panel">
+        <div class="syncbar"><h2>近期后台事件</h2><div class="actions"><select id="level" aria-label="筛选日志级别"><option value="">全部级别</option><option value="success">成功</option><option value="info">信息</option><option value="warning">警告</option><option value="error">错误</option></select><button data-sync>同步日志</button></div></div>
+        <div id="log-list"></div>
+      </section>
+    </div>
+    <div data-view="settings" hidden>
+      <section class="panel">
+        <h2>桌面偏好</h2>
+        <div class="fields">
+          <label>外观<select id="theme"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
+          <label>后台数据同步<select id="interval"><option value="15">每 15 秒</option><option value="30">每 30 秒</option><option value="60">每 60 秒</option><option value="0">仅手动同步</option></select></label>
+        </div>
+        <p id="saved" role="status">偏好设置自动保存在本机。</p>
+      </section>
+      <section class="panel"><h2>服务器连接</h2><p id="server-state"></p><div class="actions"><button data-go="home">返回仪表盘</button><button data-disconnect>断开 SSH</button></div></section>
+    </div>
+    <dialog id="confirm-control">
+      <h2 id="confirm-title"></h2><p id="confirm-text"></p>
+      <form method="dialog" class="actions"><button value="cancel" autofocus>取消</button><button class="primary" value="ok">确认</button></form>
+    </dialog>
   </main>
 </body>
 </html>

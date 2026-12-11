@@ -1,7 +1,7 @@
 {
   "name": "streambridge-desktop",
   "productName": "StreamBridge Desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "StreamBridge desktop management client",
   "author": "StreamBridge Desktop contributors",
@@ -12,6 +12,7 @@
     "package": "electron-builder --publish never"
   },
   "dependencies": {
+    "parse5": "7.3.0",
     "ssh2": "1.17.0"
   },
   "devDependencies": {
