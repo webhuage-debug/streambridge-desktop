@@ -84,23 +84,46 @@ jobs:
           retention-days: 30
 
   release:
-    name: Create prerelease
-    if: github.ref_type == 'tag'
+    name: Publish and verify desktop release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [package, runtime]
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: write
+    env:
+      TAG: ${{ github.ref_name }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Require versioned release notes
+        run: test -s "docs/releases/$TAG.md"
       - uses: actions/download-artifact@v8
         with:
           pattern: StreamBridge-*
           merge-multiple: true
           path: release
-      - name: Check release checksums
+      - name: Check all four installers and matching checksums
         working-directory: release
-        run: sha256sum --check *.sha256
-      - name: Publish verified installers
+        run: |
+          set -euo pipefail
+          files=(*)
+          test "${#files[@]}" -eq 8
+          for suffix in win-x64.exe mac-arm64.dmg mac-x64.dmg linux-x86_64.AppImage; do
+            file="StreamBridge-${TAG#v}-$suffix"
+            sha256sum "$file" | diff - "$file.sha256"
+          done
+          sha256sum * > ../manifest.sha256
+      - name: Publish installers and verify downloaded release assets
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" release/* --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --generate-notes
+        run: |
+          set -euo pipefail
+          flags=(--latest)
+          if [[ "$TAG" == *-* ]]; then flags=(--prerelease); fi
+          gh release create "$TAG" release/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "StreamBridge Desktop $TAG" --notes-file "docs/releases/$TAG.md" "${flags[@]}"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir verified
+          cd verified
+          sha256sum --check ../manifest.sha256

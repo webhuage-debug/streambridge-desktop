@@ -1,72 +1,55 @@
-# StreamBridge Desktop 0.3
+# StreamBridge Desktop
 
-跨平台桌面试用版。通过内置 SSH 管理自己的 Linux 主机。新版后台、推流服务和桌面端分开运行。关闭桌面端、断开 SSH 不会停止已启动的任务。
+在 Windows、macOS 或 Linux 上管理自己的直播服务器。桌面端内置 SSH，负责部署、上传视频、选择平台账号和查看进度。VPS 负责读取素材并持续推流。**上传完成、任务启动后，可以退出桌面端。要结束直播，请在「直播任务」里手动停止。**
 
-## 首次试跑
+[下载 v0.3.0 试用版](https://github.com/webhuage-debug/streambridge-desktop/releases/tag/v0.3.0) · [使用手册](docs/USER_GUIDE.md) · [完整开发日志](CHANGELOG.md) · [开发说明](docs/DEVELOPMENT.md) · [测试与验收](docs/TESTING.md) · [构建记录](https://github.com/webhuage-debug/streambridge-desktop/actions/workflows/desktop.yml)
 
-1. 打开「仪表盘 → 部署 / 检查 VPS」。输入服务器地址、root、SSH 端口和密码或私钥。首次连接请通过可信渠道核对指纹。默认管理端口为 `15301`。原版后台的 `15300` 可以保留。
-2. 检查计划。需要 x86-64 Linux、Python 3、Docker Engine 28+、至少 2 GiB 可用磁盘及 640 MiB 可用内存。安装器可在未装容器组件的 Debian 12/13 或 Ubuntu 24.04 上按单独确认安装 Docker，可能改变网络及防火墙。已有 Docker 时复用。需能访问镜像仓库或已缓存固定摘要镜像。
-3. 为 `sbadmin` 设置独立的 12 至 256 字符后台密码并确认部署。部署在 `/opt/sb-desktop-15301`，管理接口只绑定服务器回环地址。重复检查会保留数据库和素材。新版没有导入旧版账号、素材和任务。
-4. 登录新版后台，点「准备双路试播」。在「直播任务」启动「双路试播」，等仪表盘两路均显示「已确认收流」。测试图无声，接收端仅在推流容器内运行。退出应用后重新打开，选择「连接新版服务」并登录，核对两路运行编号与持续增长的进度，再手动停止。
-5. 测试自动恢复时，新建任务，选择测试素材、两个隔离接收端和循环播放，勾选异常恢复。请先停掉占用这些目标的其他任务。启动前再次核对所有目标。
+## 下载安装
 
-## 上传与直播
+使用有仓库访问权限的 GitHub 账号登录。根据**操作电脑**选择安装包，服务器单独使用 Linux x86-64。普通用户无需安装 Node.js、Git 或单独的 SSH 客户端。
 
-1. 在「仪表盘」连接 VPS 并登录后台。
-2. 在「推流目标」查看已有目标，或使用管理员账号为各平台账号分别添加目标。密钥由远端后台保存。
-3. 使用有权播出的 H.264 MP4 视频，可带 AAC 音轨。客户端与服务器核对 SHA-256 后才入库。单文件上限 16 GiB，服务器预留 512 MiB。素材可跨会话复用。
-4. 在「直播任务」选择素材、播放方式和 1 至 4 个目标，点击创建。每路独立进程，实际容量受服务器资源和上行带宽限制。点击确认启动后才会发送。外部平台是否收到或公开播出请到对应平台核对。
-5. 在「日志」按级别、时间、任务筛选，保留最近 5000 条。设置支持修改密码、绑定验证器和同步周期。更改账号安全设置后重新登录。请勿分享验证码、绑定密钥或推流凭据。
-
-### 恢复与限制
-
-- 默认服务重启后等待手动启动。只有勾选恢复的循环任务才会从头重播，可能产生新的场次。故障后等待约 5、15、45 秒各尝试一次，连续正常发送 60 秒后重置计数。手动停止同时取消待重试任务。单次播放正常结束后保持完成。
-- 管理和推流两个容器使用 `unless-stopped`。需要 Docker 服务开机启动。每个实例一个管理员。目标凭据与验证器种子存于服务器受限目录的 SQLite 数据库，未额外加密，服务器管理员可读取。请使用自有可信主机并保护磁盘及备份。仓库不保存运行数据。
-- 新版以固定摘要的上游运行镜像提供 Python、FFmpeg 等依赖。打包的独立控制与执行模块只开放单文件路径。旧版通过「连接原版后台」使用，保留旧功能与限制。此版没有原地迁移或自动升级。
-
-## 桌面安装包
-
-[GitHub Actions 构建](https://github.com/webhuage-debug/streambridge-desktop/actions/workflows/desktop.yml)在各自系统的运行器上生成并校验安装包。登录有仓库权限的 GitHub 账号，打开成功的运行记录，在 **Artifacts** 下载对应平台。
-
-| 系统 | 架构 | 安装包 |
+| 操作电脑 | v0.3.0 安装包 | 如何打开 |
 | --- | --- | --- |
-| Windows | x64 | NSIS 安装程序 `.exe` |
-| macOS | Apple Silicon、Intel | 对应架构的 `.dmg` |
-| Linux | x64 | `.AppImage` |
+| Windows x64 | [下载 EXE](https://github.com/webhuage-debug/streambridge-desktop/releases/download/v0.3.0/StreamBridge-0.3.0-win-x64.exe) | 双击，按安装向导选择目录 |
+| macOS，Apple 芯片 | [下载 ARM64 DMG](https://github.com/webhuage-debug/streambridge-desktop/releases/download/v0.3.0/StreamBridge-0.3.0-mac-arm64.dmg) | 打开磁盘映像，将应用拖到「应用程序」 |
+| macOS，Intel 处理器 | [下载 Intel DMG](https://github.com/webhuage-debug/streambridge-desktop/releases/download/v0.3.0/StreamBridge-0.3.0-mac-x64.dmg) | 在「关于本机」确认处理器类型 |
+| Linux x86-64 | [下载 AppImage](https://github.com/webhuage-debug/streambridge-desktop/releases/download/v0.3.0/StreamBridge-0.3.0-linux-x86_64.AppImage) | 赋予文件执行权限后运行 |
 
-当前产物用于内部试用。Windows 安装包无发行证书签名，macOS 使用临时签名且未进行 Apple 公证。每个包附带 SHA-256。推送 `main` 或手动触发仅生成构建产物。推送与 `package.json` 版本一致的 `v*` 标签时，四个构建全部通过并复核校验值后才创建 GitHub 预发行版。
+每个安装包都附有同名 `.sha256` 文件。[查看校验方法与签名说明](docs/USER_GUIDE.md#安装与校验)。Windows 版没有发行证书签名，macOS 版使用临时签名，未经 Apple 公证，系统可能阻止运行。
 
-## 启动
+## 第一次使用
 
-首次准备开发依赖需要 Node.js 22.12 或以上版本。在本项目目录执行：
+1. **连接服务器**。在「仪表盘 → 部署 / 检查 VPS」输入服务器地址、SSH 端口、root 和密码或私钥，点「连接并检查」。从可信控制台核对首次出现的主机指纹。
+2. **部署并登录**。核实主机和资源，保留默认管理端口 `15301`，为新版后台 `sbadmin` 单独设置密码，确认部署。登录后等待执行服务在线。已部署过的用户直接选「连接新版服务」。
+3. **先做隔离试播**。点「准备双路试播」，在「直播任务」启动「双路试播」并确认。仪表盘两路均显示「已确认收流」后，记下运行编号。退出并重新连接，检查编号未变且进度增加，再手动停止。此过程无需真实平台密钥。
+4. **换成自己的素材**。在「素材上传」上传有权播出的 H.264 MP4，音频可选 AAC。等素材出现在服务器素材库。到「推流目标」为每个账号分别添加 RTMP 或 RTMPS 地址和流密钥。
+5. **开播与结束**。在「直播任务」选素材、播放方式和 1 至 4 个目标。创建后再次确认启动，到各平台控制台核对画面和声音。结束时手动停止，确认没有仍在发送或等待重试的输出。
 
-```powershell
-npm.cmd ci --omit=optional
-node node_modules/electron/install.js
-```
+首次部署要求 Linux x86-64、Python 3、至少 2 GiB 可用磁盘及 640 MiB 可用内存。复用 Docker Engine 28+，部分干净系统可经单独确认安装 Docker。[服务器要求、现有后台接入和常见问题](docs/USER_GUIDE.md)
 
-准备完成后双击 [Start-StreamBridge.cmd](./Start-StreamBridge.cmd)，或在项目目录执行 `npm.cmd start`。
+## 工作台里有什么
 
-## 连接现有后台
+| 分区 | 可以做什么 |
+| --- | --- |
+| 仪表盘 | 部署或连接 VPS，同步素材数、发送路数、需关注的输出、资源用量和每路进度 |
+| 素材上传 | 选择文件、查看进度、校验并复用服务器素材 |
+| 直播任务 | 单次或循环播放，选择多个目标，控制启停及异常恢复 |
+| 推流目标 | 按平台和账号保存目标，停用相关任务后可更新密钥 |
+| 日志 | 按级别、时间、任务查找运行事件 |
+| 设置 | 调整主题和同步周期，管理后台密码与二步验证 |
 
-1. 在仪表盘内输入 VPS 地址、SSH 端口、服务器用户名和密码，或从本机选择私钥。
-2. 填写远端后台端口。现有演示实例使用 `15300`，客户端经 SSH 访问它在 VPS 上的回环地址。
-3. 首次连接时核对 SHA-256 指纹，再继续。指纹变化时连接会中止。
-4. 使用该服务器的 StreamBridge 管理账号登录。如已启用二步验证，按提示填写验证码。
+## 开发进度
 
-后台会话驻留在桌面主进程。断开后可在仪表盘查看带时间的最后一次同步数据，重新连接后需要重新登录后台。客户端不需要 Windows OpenSSH 或 FinalShell。
+| 阶段 | 交付内容 | 验证记录 |
+| --- | --- | --- |
+| 0.1.0 | 内置 SSH、指纹核对、原版后台数据同步 | [首次桌面构建](https://github.com/webhuage-debug/streambridge-desktop/actions/runs/48736956268) |
+| 0.2.0 | 六个工作区、原版单目标视频任务 | [兼容模式构建](https://github.com/webhuage-debug/streambridge-desktop/actions/runs/48763760575) |
+| 0.3.0 | 独立部署、多账号输出、断开后继续运行、隔离试播和恢复 | [部署测试](https://github.com/webhuage-debug/streambridge-desktop/actions/runs/48777477702) · [同步修复](https://github.com/webhuage-debug/streambridge-desktop/actions/runs/48778509076) |
 
-## 原版兼容接口
+[按提交查看开发过程](CHANGELOG.md) · [阅读本版说明](docs/releases/v0.3.0.md) · [从源码运行及参与开发](docs/DEVELOPMENT.md)
 
-- `/login` 处理后台登录与二步验证。
-- `/api/status` 提供直播源和直播源转推数据。
-- `/api/server-stats` 提供 CPU、内存、磁盘和 Swap。
-- `/api/logs/recent` 提供近期事件。界面显示时间、级别和事件类型。
+## 试用范围
 
-桌面主进程读取原版 v20261011-1 的 `/video-push` 表单和列表，调用原版上传、任务创建、启停及目标添加接口。后台模板变更可能影响列表读取。原版任务只绑定一个目标，素材仅在本次登录时可选，异常后需手动检查。
-
-## 本机验证
-
-执行 `npm.cmd test`。测试覆盖回环 SSH 服务、首次信任、二步验证、状态同步、断开重连、指纹变化阻断、列表解析和任务操作校验。
-
-运行 `python scripts/verify-runtime.py` 验证两路本机 RTMP、故障隔离、重试、手动停止、重启恢复、单次播放与账号保护。依赖 Flask、psutil、pyotp 和 FFmpeg。GitHub Actions 的 Linux 部署测试仅用于一次性运行器。
+- 新版后台和原版后台可分端口共存。原版 `v20261011-1` 使用「连接原版后台」，保留单目标、当次会话素材等限制。当前没有原地迁移或自动升级。
+- 外部平台显示「发送中」仅代表 VPS 在输出数据。平台收流、审核和对观众公开的状态需在平台核对。四路是界面上限，当前隔离实测为两路。
+- 管理接口绑定 VPS 回环地址。目标密钥和验证器种子保存在服务器受限目录，数据库未对这两类值另行加密。请保护服务器及备份，提交问题时遮盖凭据、二维码和主机信息。
