@@ -13,6 +13,8 @@ let lastSnapshot = null;
 let connectionGeneration = 0;
 let page = 'home';
 let selected = null;
+let uploading = false;
+const rendered = new Map();
 let uploads = [];
 let syncTimer;
 let service = 'new';
@@ -77,8 +79,9 @@ function render() {
   $('gate-text').textContent = connected ? '登录 StreamBridge 后台后即可同步数据。' : '先在仪表盘连接已部署的 VPS，再登录后台。';
   $('gate-action').textContent = connected ? '去登录' : '去连接';
   $('server-state').textContent = ready ? (managed() ? '新版服务 · ' : '原版后台 · ') + connectionForm.elements.host.value : connected ? 'SSH 已连接，等待后台登录。' : '尚未连接 VPS。';
-  $('pick-video').disabled = busy || !usable;
-  $('upload-video').disabled = busy || !usable || !selected;
+  $('pick-video').disabled = uploading || busy || !usable;
+  $('upload-video').disabled = uploading || busy || !usable || !selected;
+  $('upload-video').textContent = uploading ? '上传处理中…' : '开始上传';
   $('selected-file').textContent = selected ? selected.name + ' · ' + (selected.size / 1048576).toFixed(2) + ' MB' : '选择本机视频文件';
   $('task-fields').disabled = !workspace || !usable;
   $('create-task').disabled = busy || !usable || !uploads.length || !workspace?.targets.length;
@@ -313,6 +316,10 @@ function refreshInterval() {
 }
 
 function clearSession() {
+  rendered.clear();
+  uploading = false;
+  $('progress').hidden = true;
+  $('upload-state').textContent = '';
   clearAccount();
   editTarget();
   cursor = '';
@@ -347,7 +354,15 @@ function element(tag, text, className = '') {
   return node;
 }
 
+function unchanged(id, items) {
+  const key = JSON.stringify(items);
+  if (rendered.get(id) === key) return true;
+  rendered.set(id,key);
+  return false;
+}
+
 function list(id, items, empty, row) {
+  if (id !== 'streams' && unchanged(id,[items,empty,service])) return;
   const container = $(id);
   container.replaceChildren();
   if (!items?.length) container.append(element('p', empty, 'empty'));
@@ -359,6 +374,7 @@ function list(id, items, empty, row) {
 }
 
 function options(id, items, empty) {
+  if (unchanged(id, items)) return;
   const select = $(id);
   const previous = select.value;
   const choices = items.map(item => new Option(item.name + (id === 'target' ? '  #' + item.id : ''), item.id));
@@ -431,21 +447,45 @@ async function operate(reply, onSuccess) {
 $('level').onchange = () => managed() ? filterLogs() : updateLogs();
 for (const button of document.querySelectorAll('[data-sync]')) button.onclick = () => run(refresh);
 $('pick-video').onclick = () => run(() => operate(api.pickVideo(), file => { selected = file; }));
-api.onProgress(percent => { $('progress').value = percent; });
-$('upload-video').onclick = () => run(async () => {
-  activity('正在校验并传输视频，请等待服务器确认。');
+api.onProgress(percent => {
+  if (!uploading) return;
+  $('progress').value = percent;
+  $('upload-state').textContent = percent === 100 ? '服务器正在校验文件…' : '已传输 ' + percent + '%';
+});
+$('upload-video').onclick = async () => {
+  if (uploading || busy || !selected) return;
+  const generation = connectionGeneration;
+  uploading = true;
+  render();
+  message();
+  $('upload-state').textContent = '正在准备视频并计算校验值…';
   $('progress').hidden = false;
   $('progress').value = 0;
   try {
-    await operate(api.upload(), async item => {
-      selected = null;
+    const item = await result(api.upload());
+    if (generation !== connectionGeneration || mode !== 'dashboard') return;
+    if (item.kind === 'login-required') return expired();
+    if (item.kind === 'disconnected') return disconnected();
+    selected = null;
+    $('upload-state').textContent = '上传完成 · ' + item.name;
+    while (busy && generation === connectionGeneration) await new Promise(resolve => setTimeout(resolve,100));
+    if (generation !== connectionGeneration || mode !== 'dashboard') return;
+    await run(async () => {
       if (managed()) await refresh();
       else uploads.push(item);
       updateLists();
       $('asset').value = item.id;
     });
-  } finally { $('progress').hidden = true; }
-});
+  } catch (error) {
+    if (generation === connectionGeneration) $('upload-state').textContent = error.message || '上传失败，请重试。';
+  } finally {
+    if (generation === connectionGeneration) {
+      uploading = false;
+      $('progress').hidden = true;
+      render();
+    }
+  }
+};
 for (const type of ['target', 'task']) {
   const form = $(type + '-form');
   form.onsubmit = event => {
@@ -554,6 +594,8 @@ function filterLogs(older = false) {
 }
 
 function updateChoices(workspace) {
+  const jobNames = workspace.tasks.map(t => [t.id,t.name]);
+  if (unchanged('choices',[workspace.targets,jobNames])) return;
   const chosen = new Set(new FormData($('task-form')).getAll('targets'));
   $('choices').replaceChildren();
   for (const item of workspace.targets) {

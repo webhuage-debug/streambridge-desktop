@@ -76,14 +76,21 @@ function registerHandlers() {
     backend.selected = { name: path.basename(file), path: file, size: stat.size };
     return { name: backend.selected.name, size: stat.size };
   }));
-  handler('upload', () => withBackend(async backend => {
-    if (!backend.selected) throw new Error('请先选择视频。');
-    const data = await backend.operate('upload', backend.selected, percent => {
-      if (backend === connection.backend && !window.isDestroyed()) window.webContents.send('streambridge:progress', percent);
-    });
-    backend.selected = null;
-    return data;
-  }));
+  handler('upload', async () => {
+    const backend = connection.backend;
+    if (!backend?.selected || !backend.authorized) throw new Error('登录后台并选择视频后再上传。');
+    if (backend.uploading) throw new Error('已有视频正在上传。');
+    backend.uploading = true;
+    try {
+      const data = await backend.operate('upload', backend.selected, percent => {
+        if (backend === connection.backend && !window.isDestroyed()) window.webContents.send('streambridge:progress', percent);
+      });
+      backend.selected = null;
+      return backend === connection.backend ? data : {kind:'disconnected'};
+    } finally {
+      backend.uploading = false;
+    }
+  });
   handler('deployment', input => withBackend(backend => deployment(backend, input)));
   for (const action of ['add-task', 'add-target', 'control','rehearse','account']) {
     handler(action, input => withBackend(backend => backend.operate(action, input)));
