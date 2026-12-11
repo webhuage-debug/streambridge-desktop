@@ -21,6 +21,8 @@ let service = 'new';
 let plan;
 let cursor = '';
 let managedReady = false;
+let checkingUpdate = false;
+let releaseTag;
 const managed = () => service !== 'legacy';
 const subtitles = {
   home: '连接 VPS，查看直播数据和服务器状态。',
@@ -28,7 +30,7 @@ const subtitles = {
   tasks: '管理 VPS 上的视频推流，查看后台报告的运行状态。',
   targets: '为每个平台账号分别保存推流地址和流密钥。',
   logs: '查看操作记录、运行结果和故障原因。',
-  settings: '管理桌面外观、同步频率和服务器连接。'
+  settings: '管理桌面偏好、服务器连接和版本更新。'
 };
 
 function navigate(next) {
@@ -521,22 +523,64 @@ for (const type of ['target', 'task']) {
 }
 
 async function preferences(save) {
-  $('theme').disabled = $('interval').disabled = true;
+  $('theme').disabled = $('interval').disabled = $('update-github-cli').disabled = true;
   try {
-    const input = save ? { theme: $('theme').value, interval: $('interval').value } : undefined;
+    const input = save ? { theme: $('theme').value, interval: $('interval').value,
+      updateGitHubCli: $('update-github-cli').checked } : undefined;
     const settings = await result(api.preferences(input));
     document.documentElement.dataset.theme = $('theme').value = settings.theme;
     $('interval').value = settings.interval;
+    $('update-github-cli').checked = settings.updateGitHubCli;
     if (save) $('saved').textContent = '已保存到本机。';
   } catch {
     $('saved').textContent = '无法读写本机设置。';
   } finally {
     refreshInterval();
-    $('theme').disabled = $('interval').disabled = false;
+    $('theme').disabled = $('interval').disabled = $('update-github-cli').disabled = false;
   }
 }
 
 $('theme').onchange = $('interval').onchange = () => preferences(true);
+
+async function checkUpdate() {
+  if (checkingUpdate) return;
+  checkingUpdate = true;
+  $('check-update').disabled = true;
+  $('check-update').setAttribute('aria-busy', 'true');
+  $('update-status').textContent = '正在检查更新…';
+  try {
+    const info = await result(api.checkUpdate($('update-github-cli').checked));
+    $('update-version').textContent = 'v' + info.current;
+    if (info.status === 'unavailable') {
+      $('update-status').textContent = info.message;
+      return;
+    }
+    const available = info.status === 'available';
+    releaseTag = info.tag;
+    $('update-status').textContent = available ? '发现新版本 ' + info.tag + '。' : '当前已是最新版本。';
+    $('update-indicator').hidden = !available;
+    document.querySelector('[data-page=settings]').setAttribute('aria-label', available ? '设置，发现新版本' : '设置');
+    $('update-details').hidden = !info.notes;
+    $('update-notes').textContent = info.notes;
+    $('open-release').textContent = available ? '前往 GitHub 下载' : '查看 GitHub 发布';
+  } catch {
+    $('update-status').textContent = '暂时无法检查更新，请稍后重试。';
+  } finally {
+    checkingUpdate = false;
+    $('check-update').disabled = false;
+    $('check-update').setAttribute('aria-busy', 'false');
+  }
+}
+
+$('check-update').onclick = checkUpdate;
+$('update-github-cli').onchange = async () => {
+  await preferences(true);
+  await checkUpdate();
+};
+$('open-release').onclick = async () => {
+  try { await result(api.openRelease(releaseTag)); }
+  catch { $('update-status').textContent = '无法打开浏览器，请稍后重试。'; }
+};
 function activity(text) {
   $('activity').textContent = text;
   $('activity').hidden = !text;
@@ -747,4 +791,5 @@ $('account-form').onsubmit = event => {
 setService('new');
 navigate('home');
 updateLists();
-preferences(false);
+preferences(false).then(checkUpdate);
+setInterval(checkUpdate, 60 * 60 * 1000);

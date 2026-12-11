@@ -1,12 +1,13 @@
 'use strict';
 
-const { app, BrowserWindow, dialog, ipcMain, session } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, session, shell } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { Connection } = require('./connection.cjs');
 const { extensions } = require('./workspace.cjs');
 const { deployment } = require('./managed.cjs');
+const { checkLatest, releasePage } = require('./updates.cjs');
 
 const page = path.join(__dirname, 'index.html');
 let window;
@@ -51,8 +52,17 @@ function registerHandlers() {
   const prefs = path.join(app.getPath('userData'), 'preferences.json');
   const preferences = value => ({
     theme: ['light', 'dark'].includes(value?.theme) ? value.theme : 'system',
-    interval: ['0','5','15','30','60'].includes(value?.interval) ? value.interval : '5'
+    interval: ['0','5','15','30','60'].includes(value?.interval) ? value.interval : '5',
+    updateGitHubCli: value?.updateGitHubCli === true
   });
+  let updateRequest;
+  handler('check-update', useGitHubCli => {
+    if (!updateRequest) {
+      updateRequest = checkLatest(app.getVersion(), useGitHubCli === true).finally(() => { updateRequest = null; });
+    }
+    return updateRequest;
+  });
+  handler('open-release', tag => shell.openExternal(releasePage(tag)));
   handler('preferences', async value => {
     if (value) {
       const settings = preferences(value);

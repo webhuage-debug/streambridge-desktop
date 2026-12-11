@@ -17,11 +17,11 @@
       <button data-page="tasks"><svg viewBox="0 0 24 24"><path d="M3 5h17M3 12h7M3 19h7M14 11l7 4.5-7 4.5z"/></svg>直播任务</button>
       <button data-page="targets"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>推流目标</button>
       <button data-page="logs"><svg viewBox="0 0 24 24"><path d="M5 3h14v18H5zM9 8h6M9 12h6M9 16h4"/></svg>日志</button>
-      <button data-page="settings"><svg viewBox="0 0 24 24"><path d="M2 7h3m6 0h11M2 17h11m6 0h3"/><circle cx="8" cy="7" r="3"/><circle cx="16" cy="17" r="3"/></svg>设置</button>
+      <button data-page="settings"><svg viewBox="0 0 24 24"><path d="M2 7h3m6 0h11M2 17h11m6 0h3"/><circle cx="8" cy="7" r="3"/><circle cx="16" cy="17" r="3"/></svg>设置<span id="update-indicator" hidden aria-hidden="true"></span></button>
     </nav>
   </header>
   <main>
-    <header class="title"><div><h1 id="page-title">仪表盘</h1><p id="subtitle"></p></div><span class="badge">v0.3.1 · 试用版</span></header>
+    <header class="title"><div><h1 id="page-title">仪表盘</h1><p id="subtitle"></p></div><span class="badge">v0.3.2 · 试用版</span></header>
     <p id="activity" role="status" hidden></p>
     <p id="message" role="alert" hidden></p>
     <div class="panel syncbar" id="gate" hidden><p id="gate-text"></p><button class="primary" data-go="home" id="gate-action">去连接</button></div>
@@ -175,6 +175,13 @@
         <p id="saved" role="status">偏好设置自动保存在本机。</p>
       </section>
       <section class="panel"><h2>服务器连接</h2><p id="server-state"></p><div class="actions"><button data-go="home">返回仪表盘</button><button data-disconnect>断开 SSH</button></div></section>
+      <section class="panel" aria-labelledby="update-title">
+        <div class="syncbar"><h2 id="update-title">关于与更新</h2><span id="update-version" class="badge">v0.3.2</span></div>
+        <p id="update-status" role="status">正在准备检查更新…</p>
+        <details id="update-details" hidden><summary>查看发布说明</summary><p id="update-notes"></p></details>
+        <div class="actions"><button type="button" id="check-update">检查更新</button><button type="button" id="open-release">查看 GitHub 发布</button></div>
+        <label class="check"><input type="checkbox" id="update-github-cli">使用本机已登录的 GitHub CLI 检查私有发布</label>
+      </section>
       <section class="panel" id="account" hidden>
         <h2>管理员账号 · sbadmin</h2>
         <p id="mfa-state"></p>
