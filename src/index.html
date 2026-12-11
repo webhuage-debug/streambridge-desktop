@@ -21,7 +21,7 @@
     </nav>
   </header>
   <main>
-    <header class="title"><div><h1 id="page-title">仪表盘</h1><p id="subtitle"></p></div><span class="badge">v0.3.0 · 试用版</span></header>
+    <header class="title"><div><h1 id="page-title">仪表盘</h1><p id="subtitle"></p></div><span class="badge">v0.3.1 · 试用版</span></header>
     <p id="activity" role="status" hidden></p>
     <p id="message" role="alert" hidden></p>
     <div class="panel syncbar" id="gate" hidden><p id="gate-text"></p><button class="primary" data-go="home" id="gate-action">去连接</button></div>
@@ -79,8 +79,10 @@
           <label>后台密码<input name="password" type="password" autocomplete="new-password" maxlength="4096" required></label>
         </div>
         <label id="totp-field" hidden>二步验证码<input name="totp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" disabled></label>
-        <label id="managed-code">二步验证码（已启用时填写）<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"></label>
-        <div class="actions"><button type="submit" class="primary">登录后台</button><button type="button" id="back-to-login" hidden>返回账号登录</button><button type="button" data-disconnect>断开 SSH</button></div>
+        <details id="managed-code"><summary>已绑定验证器？填写二步验证码</summary>
+          <label>二步验证码<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" disabled></label>
+        </details>
+        <div class="actions"><button type="submit" class="primary">登录后台</button><button type="button" id="check-health">检测连接</button><button type="button" id="back-to-login" hidden>返回账号登录</button><button type="button" data-disconnect>断开 SSH</button></div>
       </form>
     </section>
     <section id="dashboard" hidden>

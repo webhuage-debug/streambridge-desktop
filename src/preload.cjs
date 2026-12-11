@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('streamBridge', {
   trust: challenge => ipcRenderer.invoke('streambridge:trust', challenge),
   cancelTrust: () => ipcRenderer.invoke('streambridge:cancel-trust'),
   login: input => ipcRenderer.invoke('streambridge:login', input),
+  health: () => ipcRenderer.invoke('streambridge:health'),
   deployment: input => ipcRenderer.invoke('streambridge:deployment', input),
   rehearse: () => ipcRenderer.invoke('streambridge:rehearse', {}),
   account: input => ipcRenderer.invoke('streambridge:account', input),

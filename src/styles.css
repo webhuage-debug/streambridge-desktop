@@ -36,6 +36,8 @@ p, small, .muted, dt { color: var(--muted); }
 .panel, .metric { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
 .panel > * + * { margin-top: 12px; }
 form { display: grid; gap: 14px; }
+#managed-code summary { cursor: pointer; color: var(--blue); width: fit-content; }
+#managed-code[open] label { margin-top: 8px; }
 .fields, .columns, .metrics { display: grid; gap: 12px; grid-template-columns: repeat(2,minmax(0,1fr)); }
 .metrics { grid-template-columns: repeat(3,minmax(0,1fr)); }
 label, .key-field { display: grid; gap: 5px; font-weight: 600; min-width: 0; }

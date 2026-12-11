@@ -62,6 +62,8 @@ function render() {
   const usable = ready && (!managed() || managedReady);
   $('plan').hidden = mode !== 'plan';
   $('managed-code').hidden = !managed();
+  $('check-health').hidden = !managed();
+  $('check-health').disabled = busy || mode !== 'login';
   $('account').hidden = !workspace?.managed;
   $('log-controls').hidden = !workspace?.managed;
   $('older').disabled = busy || !lastSnapshot?.more;
@@ -269,8 +271,21 @@ $('cancel-trust').addEventListener('click', () => run(async () => {
   challenge = null;
   mode = 'connect';
 }));
+$('managed-code').ontoggle = () => {
+  const field = loginForm.elements.code;
+  field.disabled = !managed() || !$('managed-code').open;
+  if (field.disabled) field.value = '';
+};
+$('check-health').onclick = () => run(async () => {
+  activity('正在通过 SSH 检测管理服务，未提交后台密码…');
+  const status = await result(api.health());
+  if (status.kind === 'disconnected') return disconnected();
+  $('login-hint').textContent = '管理端口 ' + status.port + ' 已连通，' +
+    (status.online ? '执行服务在线。' : '执行服务心跳异常。') + '可以输入后台密码登录。';
+});
 loginForm.addEventListener('submit', event => {
   event.preventDefault();
+  if (busy) return;
   const input = Object.fromEntries(new FormData(loginForm));
   input.managed = managed();
   loginForm.elements.code.value = '';
@@ -278,6 +293,7 @@ loginForm.addEventListener('submit', event => {
   loginForm.elements.totp.value = '';
   run(async () => {
     const generation = connectionGeneration;
+    activity(managed() ? '正在检查管理服务并登录，请勿重复提交…' : '正在登录后台…');
     const response = await result(api.login(input));
     if (generation !== connectionGeneration) return;
     if (response.kind === 'disconnected') return disconnected();
@@ -335,6 +351,8 @@ function clearSession() {
   $('task-form').reset();
   $('target-form').reset();
   loginForm.reset();
+  $('managed-code').open = false;
+  loginForm.elements.code.disabled = true;
   $('confirm-control').close('cancel');
   updateLists();
 }
@@ -531,7 +549,7 @@ function setService(next) {
   for (const item of document.querySelectorAll('[data-mode]')) item.setAttribute('aria-pressed', String(next === item.dataset.mode));
   $('intro').textContent = {
     new:'首次使用请以 root 连接。先只读检查系统和可用资源，确认计划后再部署。',
-    managed:'登录已部署的 v0.3.0 服务，重新同步素材、输出与任务。',
+    managed:'连接已部署的服务，重新同步素材、输出与任务。',
     legacy:'兼容原版 v20261011-1。支持单目标任务，未提供自动恢复或跨会话素材库。'
   }[next];
   $('connect-now').textContent = next === 'new' ? '连接并检查' : '连接';
@@ -701,7 +719,7 @@ $('install-form').onsubmit = event => {
         plan = null;
       }));
     if (resultData.kind === 'disconnected') return disconnected();
-    if (resultData.ready) loginScreen('部署完成，后台和执行服务均已就绪。请使用 sbadmin 与后台密码登录。');
+    if (resultData.ready) loginScreen('VPS 本机检查通过。请使用 sbadmin 和部署时设置的后台密码登录。可先点「检测连接」验证 SSH 转发。');
   });
 };
 $('rehearse').onclick = () => run(async () => {

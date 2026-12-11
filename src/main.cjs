@@ -92,6 +92,17 @@ function registerHandlers() {
     }
   });
   handler('deployment', input => withBackend(backend => deployment(backend, input)));
+  handler('health', () => withBackend(async backend => {
+    try {
+      return await backend.checkManagedHealth({ retry: false });
+    } catch (error) {
+      const local = await deployment(backend, { action: 'diagnose' }).catch(() => null);
+      if (!local) throw new Error(error.message + ' VPS 本机检查也未返回结果。');
+      if (!local.reachable) throw new Error('VPS 本机的管理端口 ' + backend.port + ' 未返回健康状态。请核对管理服务状态。');
+      if (!local.compatible) throw new Error('VPS 本机的管理端口 ' + backend.port + ' 未运行匹配的 StreamBridge 服务。');
+      throw new Error('VPS 本机的管理服务已响应，但 SSH 转发检查未通过。' + error.message);
+    }
+  }));
   for (const action of ['add-task', 'add-target', 'control','rehearse','account']) {
     handler(action, input => withBackend(backend => backend.operate(action, input)));
   }

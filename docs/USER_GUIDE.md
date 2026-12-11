@@ -1,6 +1,6 @@
-# 使用手册 · v0.3.0
+# 使用手册 · v0.3.1
 
-[返回首页](../README.md) · [下载本版](https://github.com/webhuage-debug/streambridge-desktop/releases/tag/v0.3.0) · [完整试跑单](TESTING.md) · [开发日志](../CHANGELOG.md)
+[返回首页](../README.md) · [下载本版](https://github.com/webhuage-debug/streambridge-desktop/releases/tag/v0.3.1) · [完整试跑单](TESTING.md) · [开发日志](../CHANGELOG.md)
 
 第一次试用可以只准备一台可管理的 Linux VPS。先让应用在服务器内部发送并接收测试画面，核对断开后是否继续运行。确认正常后再接入真实平台。
 
@@ -11,23 +11,23 @@
 **Windows x64**　打开下载目录的 PowerShell，执行以下命令。第一行计算结果应和第二行开头的 64 位摘要一致，忽略大小写。然后双击 EXE 选择安装目录。
 
 ```powershell
-Get-FileHash .\StreamBridge-0.3.0-win-x64.exe -Algorithm SHA256
-Get-Content .\StreamBridge-0.3.0-win-x64.exe.sha256
+Get-FileHash .\StreamBridge-0.3.1-win-x64.exe -Algorithm SHA256
+Get-Content .\StreamBridge-0.3.1-win-x64.exe.sha256
 ```
 
 **macOS**　在「关于本机」查看芯片。Apple 芯片用 arm64，Intel 用 x64。进入下载目录，按实际下载的文件选择其中一行。显示 `OK` 后打开 DMG，将应用拖入「应用程序」。
 
 ```sh
-shasum -a 256 -c StreamBridge-0.3.0-mac-arm64.dmg.sha256
-shasum -a 256 -c StreamBridge-0.3.0-mac-x64.dmg.sha256
+shasum -a 256 -c StreamBridge-0.3.1-mac-arm64.dmg.sha256
+shasum -a 256 -c StreamBridge-0.3.1-mac-x64.dmg.sha256
 ```
 
 **Linux x86-64**　在下载目录先核对摘要，通过后再执行。
 
 ```sh
-sha256sum --check StreamBridge-0.3.0-linux-x86_64.AppImage.sha256
-chmod +x StreamBridge-0.3.0-linux-x86_64.AppImage
-./StreamBridge-0.3.0-linux-x86_64.AppImage
+sha256sum --check StreamBridge-0.3.1-linux-x86_64.AppImage.sha256
+chmod +x StreamBridge-0.3.1-linux-x86_64.AppImage
+./StreamBridge-0.3.1-linux-x86_64.AppImage
 ```
 
 摘要不一致时停止安装，重新从指定版本下载。摘要用于校验文件完整性。Windows 无发行证书签名，macOS 仅临时签名、未公证。被系统策略阻止时请向设备管理员核实，保留系统保护设置。
@@ -97,7 +97,8 @@ SSH 端口通常为 `22`，用于登录 VPS。管理端口位于 VPS 内部，�
 
 | 遇到的问题 | 下一步 |
 | --- | --- |
-| SSH 已连接却无法登录后台 | 检查入口、管理端口和后台账号。连续多次登录失败请等待 5 分钟再试 |
+| SSH 已连接，登录时后台超时 | 在 v0.3.1 登录页点「检测连接」。如果 VPS 本机也未返回健康状态，检查服务是否运行和端口是否与部署时一致。如果 VPS 本机已响应，检查 SSH 转发 |
+| 后台拒绝登录 | 确认填写的是部署时为 sbadmin 设置的密码。启用了二步验证才填写验证码。出现尝试次数限制时请等 5 分钟 |
 | 提示端口占用、实例归属异常或数据库缺失 | 核对端口和现有实例，保留原目录。若为既有服务，使用对应的连接入口 |
 | 上传后看不到素材 | 检查是否已入库、格式及空间，确认连接的是同一实例。传输中断需重新上传 |
 | 看不到双路试播或恢复选项 | 检查是否误选原版入口。原版只支持单目标和当前会话素材 |

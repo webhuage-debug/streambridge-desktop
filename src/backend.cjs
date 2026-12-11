@@ -5,7 +5,8 @@ const { managedAction, managedSnapshot, decode } = require('./managed.cjs');
 const { randomUUID } = require('node:crypto');
 const { parseWorkspace, multipart, targetForm } = require('./workspace.cjs');
 
-const TIMEOUT = 10000;
+const FORWARD_TIMEOUT = 15000;
+const RESPONSE_TIMEOUT = 20000;
 const BODY_LIMIT = 512 * 1024;
 
 function requestThroughSsh(client, port, path, form, cookie, token) {
@@ -24,10 +25,16 @@ function requestThroughSsh(client, port, path, form, cookie, token) {
       if (error) reject(error);
       else resolve(result);
     }
-    const timer = setTimeout(() => {
+    const health = path === '/health/live';
+    const login = path === '/v1/login' || path === '/login';
+    function timeout(message) {
+      finish(Object.assign(new Error(message), { code: 'ETIMEDOUT' }));
       request?.destroy();
-      finish(new Error('后台连接超时，请检查服务器上的管理端口。'));
-    }, upload ? 90000 : path === '/v1/rehearse' ? 40000 : TIMEOUT);
+    }
+    let timer = setTimeout(() => timeout(
+      'SSH 转发到 VPS 本机端口 ' + port + ' 超时。请断开 SSH 后重新连接。' +
+      (health || login ? '本次未提交后台密码。' : '')
+    ), FORWARD_TIMEOUT);
 
     try {
       client.forwardOut('127.0.0.1', 0, '127.0.0.1', port, (error, channel) => {
@@ -36,9 +43,16 @@ function requestThroughSsh(client, port, path, form, cookie, token) {
           return;
         }
         if (error) {
-          finish(new Error('SSH 已连接，但无法访问服务器上的后台端口。'));
+          finish(new Error('SSH 已连接，但无法转发到 VPS 的 127.0.0.1:' + port + '。请检查后台服务和 SSH 转发权限。'));
           return;
         }
+        clearTimeout(timer);
+        const stage = health ? '后台健康检查超时，本次未提交后台密码。' :
+          login ? '后台登录响应超时，登录结果未知。请先检测连接，避免连续重试。' :
+          path.startsWith('/v1/snapshot') ? '后台数据同步超时，请稍后点击「同步数据」。' :
+          upload ? '上传超时，请先核对服务器素材库。' : '后台响应超时，请先同步数据核对操作结果。';
+        timer = setTimeout(() => timeout('管理端口 ' + port + ' 已连通。' + stage),
+          upload ? 90000 : path === '/v1/rehearse' ? 40000 : RESPONSE_TIMEOUT);
         agent = new http.Agent({ keepAlive: false });
         agent.createConnection = () => channel;
         const headers = { Accept: 'application/json, text/html', 'Accept-Encoding': 'identity' };
@@ -121,14 +135,29 @@ class Backend {
     return response;
   }
 
+  async checkManagedHealth({ retry = true } = {}) {
+    let response;
+    try {
+      response = await this.request('/health/live');
+    } catch (error) {
+      // Only the unauthenticated GET is safe to replay. Never retry a login.
+      if (!retry || error.code !== 'ETIMEDOUT') throw error;
+      response = await this.request('/health/live');
+    }
+    const health = json(response);
+    if (health?.service !== 'streambridge' || health.version !== '0.3.0') {
+      throw new Error('该端口未运行匹配的 v0.3.0 服务，请检查部署或切换为原版后台。');
+    }
+    return { kind: 'health', port: this.port, online: health.online === true };
+  }
+
   async login(form) {
     this.uploads.clear();
     this.workspace = null;
     if (form.managed) {
       this.authorized = false;
       this.token = this.cookie = '';
-      const health = json(await this.request('/health/live'));
-      if (health?.service !== 'streambridge' || health.version !== '0.3.0') throw new Error('该端口未运行匹配的 v0.3.0 服务，请检查部署或切换为原版后台。');
+      await this.checkManagedHealth();
       const data = decode(await this.request('/v1/login', {username:form.username,password:form.password,code:form.code}));
       if (!data.token) throw new Error('未收到有效的登录凭证。');
       this.token = data.token;

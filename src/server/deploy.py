@@ -66,10 +66,28 @@ def install_engine(distro, suite):
     run("systemctl","enable","--now","docker")
 
 
+def probe_health(port):
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(f"http://127.0.0.1:{port}/health/live", timeout=3) as response:
+        result = json.loads(response.read(8192))
+    if not isinstance(result, dict):
+        return {"compatible": False, "online": False}
+    return {
+        "compatible": result.get("service") == "streambridge" and result.get("version") == VERSION,
+        "online": result.get("online") is True,
+    }
+
+
 def main(p):
     global stage
     port = int(p["port"])
     require(1024<=port<=65535, "请选择 1024 至 65535 的管理端口。")
+    if p["action"] == "diagnose":
+        stage = "从 VPS 本机读取管理端口"
+        try:
+            return {"reachable": True, **probe_health(port)}
+        except (OSError, ValueError):
+            return {"reachable": False}
     require(platform.system()=="Linux" and platform.machine()=="x86_64", "需要 Linux x86-64。")
     require(os.getuid()==0, "部署需 root 登录。部署完成可用支持转发的普通 SSH 账号。")
     info = dict(line.split("=",1) for line in Path("/etc/os-release").read_text().splitlines() if "=" in line)
@@ -181,12 +199,10 @@ def main(p):
             *opts,*ports,IMAGE,*args)
     require(run("docker","port",name+"-api")==f"5300/tcp -> 127.0.0.1:{port}", "管理端口映射异常。")
     stage = "检查后台与推流服务心跳"
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     for _ in range(35):
         try:
-            with opener.open(f"http://127.0.0.1:{port}/health/live", timeout=2) as resp:
-                result = json.load(resp)
-            if result.get("service")=="streambridge" and result["version"]==VERSION and result["online"]:
+            result = probe_health(port)
+            if result["compatible"] and result["online"]:
                 return dict(ready=True)
         except (OSError, ValueError):
             pass

@@ -105,7 +105,7 @@ flowchart LR
 
 1. 每次更新检查 `git status --short` 和差异，补充开发日志及受影响的说明，运行对应测试。只暂存相关文件，执行 `git diff --cached --check`，完成 `git commit` 并推送到 GitHub。核对远端提交和 Actions 结果。
 2. 推送 main 或手动运行 [Desktop packages](https://github.com/webhuage-debug/streambridge-desktop/actions/workflows/desktop.yml) 会构建四个平台，临时产物保留 30 天。发布下载入口由版本标签触发。
-3. 发版前同步 `package.json` 和锁文件版本，检查 `src/index.html`、`src/renderer.js`、`src/backend.cjs`、`src/server/deploy.py` 与 `src/server/store.py` 中的版本显示和兼容检查。评估协议兼容性，避免无意中切断旧实例。更新首页链接、日志以及 `docs/releases/v版本号.md`。
+3. 发版前同步 `package.json`、锁文件与 `src/index.html` 的桌面客户端版本。服务端版本由 `src/server/deploy.py` 和 `src/server/store.py` 定义，客户端在 `src/backend.cjs` 检查兼容版本。仅更新桌面功能时继续兼容已部署的服务端。更新首页链接、日志以及 `docs/releases/v版本号.md`。
 4. 确认目标提交、版本和远端标签。以下命令仅用于尚未发布的新版本，已发布标签不要复用。
 
 ```powershell

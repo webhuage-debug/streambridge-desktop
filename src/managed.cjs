@@ -10,8 +10,9 @@ function bundle(file) {
 }
 
 async function deployment(backend, input) {
-  if (backend.authorized) throw new Error('请重新连接 SSH 后再部署。');
-  const payload = { action: 'check', port: backend.port };
+  const diagnostic = input.action === 'diagnose';
+  if (backend.authorized && !diagnostic) throw new Error('请重新连接 SSH 后再部署。');
+  const payload = { action: diagnostic ? 'diagnose' : 'check', port: backend.port };
   if (input?.action === 'install') {
     const plan = backend.plan;
     if (!plan || input.confirm !== true || (plan.install && !input.allowDocker)) throw new Error('请先检查并确认部署计划。');
@@ -22,7 +23,7 @@ async function deployment(backend, input) {
     const files = Object.fromEntries(['store.py','controller.py','worker.py'].map(k => [k,bundle(k)]));
     Object.assign(payload, { action: 'install', password, files, instance: plan.instance, install: plan.install });
   }
-  backend.plan = null;
+  if (!diagnostic) backend.plan = null;
   // Only the packaged, static installer is executable. The password travels on stdin.
   const code = Buffer.from(bundle('deploy.py')).toString('base64');
   const cmd = 'python3 -I -c "import base64;exec(base64.b64decode(\'' + code + '\'))"';
@@ -38,8 +39,8 @@ async function deployment(backend, input) {
     }
     const timer = setTimeout(() => {
       channel?.close();
-      end(new Error('部署检查超时，请重新检测现有服务。'));
-    }, input.action === 'install' ? 1800000 : 60000);
+      end(new Error(diagnostic ? 'VPS 本机检查超时。' : '部署检查超时，请重新检测现有服务。'));
+    }, diagnostic ? 8000 : input.action === 'install' ? 1800000 : 60000);
     backend.client.exec(cmd, (err, stream) => {
       if (err || done) {
         stream?.close();

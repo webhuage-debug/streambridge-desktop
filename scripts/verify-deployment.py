@@ -28,7 +28,9 @@ def deploy(**params):
 
 plan = deploy(action="check")
 assert not plan["install"] and not plan["existing"]
+assert not deploy(action="diagnose")["reachable"]
 assert deploy(action="install",install=False,files=files,password=password)["ready"]
+assert deploy(action="diagnose") == {"reachable": True, "compatible": True, "online": True}
 plan = deploy(action="check")
 assert plan["existing"] and plan["initialized"]
 assert deploy(action="install",install=False,instance=plan["instance"])["ready"]
