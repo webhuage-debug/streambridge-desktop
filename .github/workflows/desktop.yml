@@ -10,6 +10,20 @@ permissions:
   contents: read
 
 jobs:
+  runtime:
+    name: Linux deployment and recovery
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Deploy and reconnect on disposable runner
+        run: sudo env SB_EPHEMERAL_RUNNER=1 python3 scripts/verify-deployment.py
+      - name: Test isolated RTMP outputs and recovery
+        run: |
+          image=$(docker inspect --format '{{.Config.Image}}' sb-desktop-17301-worker)
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,size=1024m --user 65534:65534 --cap-drop ALL -v "$PWD/scripts:/code/scripts:ro" -v "$PWD/src/server:/code/src/server:ro" "$image" python -B /code/scripts/verify-runtime.py
   package:
     name: ${{ matrix.label }}
     runs-on: ${{ matrix.runner }}
@@ -72,7 +86,7 @@ jobs:
   release:
     name: Create prerelease
     if: github.ref_type == 'tag'
-    needs: package
+    needs: [package, runtime]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

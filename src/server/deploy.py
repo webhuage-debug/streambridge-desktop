@@ -1,0 +1,202 @@
+"""Run only through a verified SSH connection, with the deployment bundle on stdin."""
+import fcntl
+import hashlib
+import json
+import os
+import platform
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+IMAGE = "ywsj/stream-bridge@sha256:e428439f4188d5ba27f36ac8c5de4ec2e77571643f05a3163f3323a7e8c0483a"
+VERSION = "0.3.0"
+FILES = ("store.py","controller.py","worker.py")
+ENV = dict(PATH="/usr/sbin:/usr/bin:/sbin:/bin", LC_ALL="C", DEBIAN_FRONTEND="noninteractive",
+           DOCKER_HOST="unix:///var/run/docker.sock")
+stage = "检查环境"
+
+
+def run(*args, data=None, check=True, timeout=45):
+    result = subprocess.run(args, input=data, env=ENV, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, timeout=timeout, check=check)
+    return result.stdout.decode().strip()
+
+
+def require(cond, reason):
+    if not cond:
+        raise ValueError(reason)
+
+
+def install_engine(distro, suite):
+    global stage
+    stage = "安装 Docker，请检查官方源和 APT 状态"
+    for pkg in ("docker.io","docker-ce","docker-ce-cli","podman-docker","containerd","containerd.io","runc"):
+        require("Status: install ok installed" not in run("dpkg-query","-s",pkg,check=False),
+                "检测到已有容器组件，请管理员核对。")
+    require(not any(Path(x).exists() for x in ["/var/lib/docker","/var/lib/containerd"]), "已有容器数据。")
+    apt = ["apt-get","-o","DPkg::Lock::Timeout=60","-o","Acquire::Retries=2"]
+    install = [*apt,"install","--no-remove","--no-install-recommends","-y"]
+    run(*apt,"update",timeout=240)
+    run(*install,"ca-certificates","curl",timeout=240)
+    url = "https://download.docker.com/linux/" + distro
+    key = subprocess.check_output(["curl","--proto","=https","-fsS","--max-time","40",url+"/gpg"],env=ENV)
+    require(hashlib.sha256(key).hexdigest()=="1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570",
+            "Docker 仓库公钥发生变化，已中止。")
+    asc = Path("/etc/apt/keyrings/streambridge-desktop.asc")
+    source = Path("/etc/apt/sources.list.d/streambridge-desktop.sources")
+    asc.parent.mkdir(exist_ok=True,mode=0o755)
+    config = f"Types: deb\nURIs: {url}\nSuites: {suite}\nComponents: stable\nArchitectures: amd64\nSigned-By: {asc}\n"
+    for item in [Path("/etc/apt/sources.list"), *source.parent.glob("*.list"), *source.parent.glob("*.sources")]:
+        if item.exists() and item != source:
+            require("download.docker.com/linux" not in item.read_text(), "已有 Docker 软件源，请管理员核对。")
+    for file, content in [(asc,key),(source,config.encode())]:
+        if file.exists():
+            require(not file.is_symlink() and file.read_bytes()==content, "已有不同的软件源配置。")
+        else:
+            with file.open("xb") as dest:
+                dest.write(content)
+            file.chmod(0o644)
+    run(*apt,"update",timeout=240)
+    run(*install,"docker-ce","docker-ce-cli","containerd.io","docker-buildx-plugin","docker-compose-plugin",timeout=420)
+    run("systemctl","enable","--now","docker")
+
+
+def main(p):
+    global stage
+    port = int(p["port"])
+    require(1024<=port<=65535, "请选择 1024 至 65535 的管理端口。")
+    require(platform.system()=="Linux" and platform.machine()=="x86_64", "需要 Linux x86-64。")
+    require(os.getuid()==0, "部署需 root 登录。部署完成可用支持转发的普通 SSH 账号。")
+    info = dict(line.split("=",1) for line in Path("/etc/os-release").read_text().splitlines() if "=" in line)
+    distro, suite = [info.get(k,"").strip('"') for k in ("ID","VERSION_CODENAME")]
+    docker = shutil.which("docker", path=ENV["PATH"])
+    if not docker:
+        require((distro,suite) in [("debian","bookworm"),("debian","trixie"),("ubuntu","noble")],
+                "安装 Docker 仅支持 Debian 12、13 与 Ubuntu 24.04。")
+    name = "sb-desktop-" + str(port)
+    root = Path("/opt") / name
+    require(not root.is_symlink(), "实例目录为符号链接，停止部署。")
+    existing = root.exists()
+    free = shutil.disk_usage("/opt").free // 1048576
+    memory = int(next(s.split()[1] for s in Path("/proc/meminfo").read_text().splitlines()
+                      if s.startswith("MemAvailable:"))) // 1024
+    require(existing or (free>=2048 and memory>=640), "需要 2 GiB 可用磁盘与 640 MiB 可用内存。")
+    instance = None
+    if existing:
+        require(root.stat().st_uid==0 and root.stat().st_mode & 0o777 == 0o700 and (root/"manifest").is_file(),
+                "同名目录归属不明，保留原数据。")
+        mark = json.loads((root/"manifest").read_text())
+        instance = mark["instance"]
+        require(mark["image"]==IMAGE and mark["version"]==VERSION and mark["port"]==port,
+                "已有其他版本，不会自动升级。")
+        require(all(hashlib.sha256((root/f).read_bytes()).hexdigest()==mark["hashes"][f] for f in FILES),
+                "服务文件校验失败。")
+        require((root/"data/state.db").is_file() or not (root/"initialized").exists(), "数据库缺失，不会重新初始化。")
+    else:
+        with socket.socket() as test:
+            try:
+                test.bind(("127.0.0.1",port))
+            except OSError:
+                raise ValueError("端口已占用，请换一个端口或直接登录已有后台。")
+    plan = dict(port=port,existing=existing,instance=instance,install=not bool(docker),version=VERSION,
+                system=distro+" "+suite,free=free,memory=memory,cpus=os.cpu_count(),path=str(root),image=IMAGE,
+                initialized=(root/"initialized").is_file())
+    if docker:
+        stage = "读取 Docker 服务版本"
+        engine = run("docker","version","--format","{{.Server.Version}}")
+        require(int(engine.split(".")[0])>=28, "需要 Docker 28 或以上版本，不会自动升级现有引擎。")
+        plan["engine"] = engine
+    if p["action"]=="check":
+        return plan
+    require(p["action"]=="install" and instance==p.get("instance") and p.get("install")==plan["install"],
+            "环境已变化，请重新检查。")
+    guard = open("/run/lock/streambridge-desktop.lock","a")
+    fcntl.flock(guard, fcntl.LOCK_EX|fcntl.LOCK_NB)
+    password = p.get("password","")
+    require(plan["initialized"] or 12<=len(password)<=256,"请设置 12 至 256 个字符的后台密码。")
+    if not docker:
+        install_engine(distro,suite)
+    os.umask(0o077)
+    stage = "拉取固定版本镜像，请检查 Docker Hub 网络"
+    if not run("docker","image","inspect",IMAGE,"--format","{{.Id}}",check=False):
+        run("docker","pull","-q",IMAGE,timeout=480)
+    stage = "核对容器归属"
+    containers = {}
+    for role in ("api","worker"):
+        tag = name+"-"+role
+        item = run("docker","inspect","--type","container",tag,check=False)
+        records = json.loads(item or "[]")
+        if records:
+            config = records[0]
+            require(existing and config["Config"]["Labels"].get("io.streambridge.instance")==instance
+                    and config["Config"]["Image"]==IMAGE,"同名容器归属不符，已停止。")
+            containers[tag] = config["State"]["Running"]
+    stage = "创建独立服务目录"
+    if not existing:
+        instance = secrets.token_hex(16)
+        staging = root.with_name(name+"-"+instance)
+        staging.mkdir(mode=0o700)
+        data = staging/"data"
+        data.mkdir(mode=0o700)
+        os.chown(data,65534,65534)
+        hashes = {}
+        for file in FILES:
+            content = p["files"][file].encode()
+            hashes[file] = hashlib.sha256(content).hexdigest()
+            (staging/file).write_bytes(content)
+            (staging/file).chmod(0o644)
+        (staging/"manifest").write_text(json.dumps(dict(instance=instance,hashes=hashes,image=IMAGE,
+                                                        version=VERSION,port=port)))
+        require(not root.exists(), "实例目录已被其他操作创建。")
+        staging.rename(root)
+    opts = ["--user","65534:65534","--read-only","--cap-drop","ALL","--security-opt","no-new-privileges",
+            "--tmpfs","/tmp:rw,nosuid,nodev,size=64m","--pids-limit","120","--memory","384m",
+            "-e","PYTHONDONTWRITEBYTECODE=1","-w","/srv","-v",str(root/"data")+":/data"]
+    for file in FILES:
+        opts += ["-v",str(root/file)+":/srv/"+file+":ro"]
+    if not plan["initialized"]:
+        stage = "初始化管理员账号"
+        run("docker","run","--rm","--network","none","-i",*opts,IMAGE,"python","-c",
+            "import sys,store;store.initialize(sys.stdin.read())", data=password.encode())
+        (root/"initialized").touch()
+    for role in ("worker","api"):
+        stage = "启动 " + role
+        tag = name+"-"+role
+        if tag in containers:
+            if not containers[tag]:
+                run("docker","start",tag)
+            continue
+        args = ["python","worker.py"]
+        ports = []
+        if role=="api":
+            args = ["gunicorn","-w","1","--threads","6","--timeout","180","-b","0.0.0.0:5300","controller:app"]
+            ports = ["-p",f"127.0.0.1:{port}:5300"]
+        run("docker","run","-d","--name",tag,"--restart","unless-stopped","--init",
+            "--label","io.streambridge.instance="+instance,"--log-opt","max-size=5m","--log-opt","max-file=2",
+            *opts,*ports,IMAGE,*args)
+    require(run("docker","port",name+"-api")==f"5300/tcp -> 127.0.0.1:{port}", "管理端口映射异常。")
+    stage = "检查后台与推流服务心跳"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    for _ in range(35):
+        try:
+            with opener.open(f"http://127.0.0.1:{port}/health/live", timeout=2) as resp:
+                result = json.load(resp)
+            if result.get("service")=="streambridge" and result["version"]==VERSION and result["online"]:
+                return dict(ready=True)
+        except (OSError, ValueError):
+            pass
+        time.sleep(1)
+    raise ValueError("健康检查未通过，请重新检查部署状态。")
+
+
+if __name__ == "__main__":
+    try:
+        print(json.dumps({"ok":True,"result":main(json.load(sys.stdin))}))
+    except Exception as exc:
+        message = str(exc) if type(exc) is ValueError else stage+"失败。请核对主机状态后重新检测。"
+        print(json.dumps({"ok":False,"message":message}))

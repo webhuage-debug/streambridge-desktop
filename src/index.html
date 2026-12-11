@@ -10,7 +10,7 @@
 </head>
 <body>
   <header class="appbar">
-    <div class="top"><strong><span class="mark" aria-hidden="true">S</span>StreamBridge</strong><span id="connection" class="badge">未连接</span></div>
+    <div class="top"><strong><span class="mark" aria-hidden="true">S</span>StreamBridge</strong><button type="button" data-go="home" id="connection" class="badge">未连接</button></div>
     <nav aria-label="工作区">
       <button data-page="home" aria-current="page"><svg viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>仪表盘</button>
       <button data-page="media"><svg viewBox="0 0 24 24"><path d="M3 18V5h7l2 3h9v3M3 19l3-8h16l-3 8z"/></svg>素材上传</button>
@@ -21,18 +21,25 @@
     </nav>
   </header>
   <main>
-    <header class="title"><div><h1 id="page-title">仪表盘</h1><p id="subtitle"></p></div><span class="badge">v0.2.0 · 开发预览</span></header>
+    <header class="title"><div><h1 id="page-title">仪表盘</h1><p id="subtitle"></p></div><span class="badge">v0.3.0 · 试用版</span></header>
+    <p id="activity" role="status" hidden></p>
     <p id="message" role="alert" hidden></p>
     <div class="panel syncbar" id="gate" hidden><p id="gate-text"></p><button class="primary" data-go="home" id="gate-action">去连接</button></div>
     <div data-view="home">
     <section id="connection-panel" class="panel">
-      <h2>连接已部署的 VPS</h2>
+      <div class="syncbar"><h2>VPS 部署与连接</h2><span class="muted">Linux · x86-64</span></div>
+      <div class="modes">
+        <button data-mode="new" aria-pressed="true">部署 / 检查 VPS</button>
+        <button data-mode="managed">连接新版服务</button>
+        <button data-mode="legacy">连接原版后台</button>
+      </div>
+      <p id="intro"></p>
       <form id="connection-form">
         <div class="fields">
           <label>服务器 IP 或域名<input name="host" maxlength="253" placeholder="192.0.2.40" required></label>
           <label>服务器用户名<input name="username" maxlength="64" autocomplete="off" required></label>
           <label>SSH 端口<input name="port" type="number" value="22" min="1" max="65535" required></label>
-          <label>StreamBridge 后台端口<input name="panelPort" type="number" value="15300" min="1" max="65535" required></label>
+          <label>StreamBridge 后台端口<input name="panelPort" type="number" value="15301" min="1" max="65535" required></label>
           <label>登录方式<select name="auth" id="auth"><option value="password">密码</option><option value="key">SSH 私钥</option></select></label>
           <label id="password-field">VPS 登录密码<input name="password" type="password" autocomplete="new-password" maxlength="4096" required></label>
         </div>
@@ -40,7 +47,7 @@
           <div class="key-field"><span>私钥文件</span><div class="actions"><button type="button" id="choose-key">选择私钥</button><small id="key-name">未选择</small></div></div>
           <label>私钥口令（可选）<input name="passphrase" type="password" autocomplete="new-password" maxlength="4096"></label>
         </div>
-        <div class="actions"><button type="submit" class="primary">连接</button><span class="muted">后台端口填写服务器上 StreamBridge 监听的端口。</span></div>
+        <div class="actions"><button type="submit" class="primary" id="connect-now">连接并检查</button><span class="muted">通过内置 SSH 连接，无需另开终端。</span></div>
       </form>
     </section>
     <section id="trust-panel" class="panel" hidden>
@@ -49,26 +56,47 @@
       <code id="fingerprint"></code>
       <div class="actions"><button type="button" id="trust" class="primary">确认指纹并连接</button><button type="button" id="cancel-trust">取消</button></div>
     </section>
+    <section id="plan" class="panel" hidden>
+      <h2>检查与部署</h2>
+      <p id="plan-status"></p>
+      <form id="install-form" hidden>
+        <div class="fields" id="new-password">
+          <label>设置 sbadmin 后台密码<input type="password" name="password" minlength="12" maxlength="256" required autocomplete="new-password" placeholder="至少 12 个字符"></label>
+          <label>再次输入后台密码<input type="password" name="repeat" required autocomplete="new-password"></label>
+        </div>
+        <label class="check" id="docker-confirm"><input type="checkbox" name="docker">允许安装 Docker 和 Compose，可能改变服务器网络和防火墙规则。</label>
+        <label class="check"><input type="checkbox" name="agree" required>已核对主机和端口，允许创建或启动这套独立服务。</label>
+        <div><button id="deploy-now" class="primary">确认部署</button></div>
+      </form>
+      <div class="actions"><button id="inspect">重新检查</button><button id="skip-plan">登录已有服务</button><button data-disconnect>断开 SSH</button></div>
+    </section>
     <section id="login-panel" class="panel" hidden>
       <h2>登录 StreamBridge 后台</h2>
-      <p>填写该服务器上的 StreamBridge 管理账号。</p>
+      <p id="login-hint">填写该服务器上的 StreamBridge 管理账号。</p>
       <form id="login-form">
         <div class="fields" id="login-fields">
           <label>后台用户名<input name="username" autocomplete="off" maxlength="128" required></label>
           <label>后台密码<input name="password" type="password" autocomplete="new-password" maxlength="4096" required></label>
         </div>
         <label id="totp-field" hidden>二步验证码<input name="totp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" disabled></label>
+        <label id="managed-code">二步验证码（已启用时填写）<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"></label>
         <div class="actions"><button type="submit" class="primary">登录后台</button><button type="button" id="back-to-login" hidden>返回账号登录</button><button type="button" data-disconnect>断开 SSH</button></div>
       </form>
     </section>
     <section id="dashboard" hidden>
       <div class="panel syncbar"><div><h2>直播数据</h2><p id="sync-time">等待同步</p></div><div class="actions"><button type="button" id="refresh" class="primary">同步数据</button><button type="button" data-disconnect>断开 SSH</button></div></div>
       <div class="metrics">
-        <div class="metric"><span>直播源</span><strong id="source-count">—</strong></div>
-        <div class="metric"><span>正在直播的源</span><strong id="live-count">—</strong></div>
-        <div class="metric"><span>直播源转推</span><strong id="relay-count">—</strong></div>
-        <div class="metric"><span>视频任务运行中</span><strong id="video-count">—</strong></div>
+        <div class="metric"><span>任务总数</span><strong id="source-count">—</strong></div>
+        <div class="metric"><span>发送中</span><strong id="live-count">—</strong></div>
+        <div class="metric"><span>推流目标</span><strong id="relay-count">—</strong></div>
+        <div class="metric"><span>需关注</span><strong id="video-count">—</strong></div>
       </div>
+      <section class="panel" id="overview" hidden>
+        <div class="syncbar"><h2>输出状态</h2><span id="worker" class="badge"></span></div>
+        <p id="alert" role="alert" hidden></p>
+        <div id="streams"></div>
+        <div class="actions"><button id="rehearse" class="primary">准备双路试播</button><button data-go="tasks">管理直播任务</button><span class="muted">生成无声测试图和两个隔离接收端，手动启动，不向外部平台发送。</span></div>
+      </section>
       <div class="columns">
         <section class="panel"><h2>服务器资源</h2><dl class="resources">
           <div><dt>CPU</dt><dd id="cpu">—</dd></div><div><dt>内存</dt><dd id="memory">—</dd></div>
@@ -84,12 +112,12 @@
         <div class="upload-box">
           <svg viewBox="0 0 24 24"><path d="M12 16V3M7 8l5-5 5 5M3 14v6h18v-6"/></svg>
           <strong id="selected-file">选择本机视频文件</strong>
-          <p>支持 MP4、MOV、MKV、FLV、AVI、TS、WebM 和 M4V</p>
+          <p id="formats">MP4 · H.264 视频 · AAC 音频或无声 · 最多 16 GiB</p>
           <div class="actions"><button id="pick-video">选择视频</button><button class="primary" id="upload-video">开始上传</button></div>
           <progress hidden id="progress" max="100" value="0"></progress>
         </div>
       </section>
-      <section class="panel"><h2>本次连接上传的素材</h2><div id="uploads"></div></section>
+      <section class="panel"><h2 id="library">服务器素材库</h2><div id="uploads"></div></section>
     </div>
     <div data-view="tasks" hidden>
       <section class="panel">
@@ -99,7 +127,9 @@
             <label>任务名称<input name="name" maxlength="100" required placeholder="输入任务名称"></label>
             <label>播放方式<select name="loop"><option value="off">播放一次</option><option value="on">循环播放</option></select></label>
             <label>视频素材<select id="asset" name="asset" required></select></label>
-            <label>推流目标<select id="target" name="target" required></select></label>
+            <label id="single-target">推流目标<select id="target" name="target" required></select></label>
+            <label class="check" id="resume"><input name="recover" type="checkbox">异常后从头恢复，最多重试 3 次（仅循环）</label>
+            <div class="wide" id="multi-target"><strong>推流目标 · 可选 1 至 4 个</strong><div class="actions" id="choices"></div></div>
           </fieldset>
           <div class="actions"><button class="primary" id="create-task">创建任务</button><span class="muted">创建后需手动启动推流。</span></div>
         </form>
@@ -108,14 +138,15 @@
     </div>
     <div data-view="targets" hidden>
       <section class="panel">
-        <h2>添加平台账号</h2>
+        <h2 id="target-heading">添加平台账号</h2>
         <form id="target-form">
+          <input type="hidden" name="id">
           <fieldset class="fields" id="target-fields" disabled>
             <label>目标名称<input name="name" required maxlength="100" placeholder="如 YouTube 主频道"></label>
             <label>推流地址<input name="url" required maxlength="2048" placeholder="rtmps://服务器地址/应用名"></label>
             <label class="wide">流密钥<input name="key" type="password" autocomplete="new-password" required maxlength="4096" placeholder="从直播平台获取"></label>
           </fieldset>
-          <div class="actions"><button class="primary" id="create-target">添加目标</button><span class="muted" id="permission">由后台管理员添加，流密钥保存在 VPS 上。</span></div>
+          <div class="actions"><button class="primary" id="create-target">添加目标</button><button type="button" id="cancel-edit" hidden>取消更新</button><span class="muted" id="permission">由后台管理员添加，流密钥保存在 VPS 上。</span></div>
         </form>
       </section>
       <section class="panel"><div class="syncbar"><h2>推流目标列表</h2><button data-sync>刷新列表</button></div><div id="targets"></div></section>
@@ -123,6 +154,11 @@
     <div data-view="logs" hidden>
       <section class="panel">
         <div class="syncbar"><h2>近期后台事件</h2><div class="actions"><select id="level" aria-label="筛选日志级别"><option value="">全部级别</option><option value="success">成功</option><option value="info">信息</option><option value="warning">警告</option><option value="error">错误</option></select><button data-sync>同步日志</button></div></div>
+        <div id="log-controls" class="actions">
+          <select aria-label="按任务筛选" id="log-job"><option value="">全部任务</option></select>
+          <select aria-label="按时间筛选" id="period"><option value="0">全部时间</option><option value="1">近 1 小时</option><option value="24">近 24 小时</option><option value="168">近 7 天</option></select>
+          <button id="latest">最新记录</button><button id="older">下一页</button>
+        </div>
         <div id="log-list"></div>
       </section>
     </div>
@@ -131,11 +167,25 @@
         <h2>桌面偏好</h2>
         <div class="fields">
           <label>外观<select id="theme"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
-          <label>后台数据同步<select id="interval"><option value="15">每 15 秒</option><option value="30">每 30 秒</option><option value="60">每 60 秒</option><option value="0">仅手动同步</option></select></label>
+          <label>后台数据同步<select id="interval"><option value="5">每 5 秒</option><option value="15">每 15 秒</option><option value="30">每 30 秒</option><option value="60">每 60 秒</option><option value="0">仅手动同步</option></select></label>
         </div>
         <p id="saved" role="status">偏好设置自动保存在本机。</p>
       </section>
       <section class="panel"><h2>服务器连接</h2><p id="server-state"></p><div class="actions"><button data-go="home">返回仪表盘</button><button data-disconnect>断开 SSH</button></div></section>
+      <section class="panel" id="account" hidden>
+        <h2>管理员账号 · sbadmin</h2>
+        <p id="mfa-state"></p>
+        <form id="account-form">
+          <div class="fields">
+            <label>当前密码<input name="password" required type="password" autocomplete="current-password"></label>
+            <label>当前二步验证码（已启用时填写）<input name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label>
+            <label>新密码（修改密码时填写）<input type="password" name="new" minlength="12" maxlength="256" autocomplete="new-password"></label>
+            <label id="new-code" hidden>新验证器的验证码<input name="newcode" inputmode="numeric" maxlength="6"></label>
+          </div>
+          <code id="seed" hidden></code>
+          <div class="actions"><button value="password">修改密码</button><button value="bind">生成绑定密钥</button><button value="confirm" id="bind" hidden>确认绑定</button><button value="disable" id="disable">关闭二步验证</button></div>
+        </form>
+      </section>
     </div>
     <dialog id="confirm-control">
       <h2 id="confirm-title"></h2><p id="confirm-text"></p>

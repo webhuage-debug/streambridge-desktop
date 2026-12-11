@@ -15,16 +15,22 @@ let page = 'home';
 let selected = null;
 let uploads = [];
 let syncTimer;
+let service = 'new';
+let plan;
+let cursor = '';
+let managedReady = false;
+const managed = () => service !== 'legacy';
 const subtitles = {
   home: '连接 VPS，查看直播数据和服务器状态。',
-  media: '上传视频后，可在本次连接中用同一份素材创建多个任务。',
+  media: '将视频上传到服务器，再选择素材创建推流任务。',
   tasks: '管理 VPS 上的视频推流，查看后台报告的运行状态。',
   targets: '为每个平台账号分别保存推流地址和流密钥。',
-  logs: '显示最近 20 条后台事件的时间、级别和类型。',
+  logs: '查看操作记录、运行结果和故障原因。',
   settings: '管理桌面外观、同步频率和服务器连接。'
 };
 
 function navigate(next) {
+  if (page === 'settings' && next !== page) clearAccount();
   page = next;
   for (const button of document.querySelectorAll('[data-page]')) {
     if (button.dataset.page === page) {
@@ -50,24 +56,44 @@ function message(text = '') {
 function render() {
   const ready = connected && mode === 'dashboard';
   const workspace = ready && lastSnapshot?.workspace;
+  managedReady = Boolean(workspace?.managed && workspace.online);
+  const usable = ready && (!managed() || managedReady);
+  $('plan').hidden = mode !== 'plan';
+  $('managed-code').hidden = !managed();
+  $('account').hidden = !workspace?.managed;
+  $('log-controls').hidden = !workspace?.managed;
+  $('older').disabled = busy || !lastSnapshot?.more;
+  $('latest').disabled = busy || !cursor;
+  $('single-target').hidden = managed();
+  $('target').disabled = managed();
+  $('multi-target').hidden = $('resume').hidden = !managed();
+  $('task-form').elements.recover.disabled = !managed() || $('task-form').elements.loop.value !== 'on';
+  $('library').textContent = managed() ? '服务器素材库' : '本次连接上传的素材';
+  $('formats').textContent = managed() ? 'MP4 · H.264 视频 · AAC 音频或无声 · 最多 16 GiB' : '支持 MP4、MOV、MKV、FLV、AVI、TS、WebM 和 M4V';
+  $('rehearse').disabled = busy || !managedReady;
+  for (const id of ['deploy-now','inspect','skip-plan']) $(id).disabled = busy;
+  for (const item of document.querySelectorAll('[data-mode], #account-form button')) item.disabled = busy;
   $('gate').hidden = ['home','settings'].includes(page) || ready;
   $('gate-text').textContent = connected ? '登录 StreamBridge 后台后即可同步数据。' : '先在仪表盘连接已部署的 VPS，再登录后台。';
   $('gate-action').textContent = connected ? '去登录' : '去连接';
-  $('server-state').textContent = ready ? 'SSH 已连接，后台已登录。' : connected ? 'SSH 已连接，等待后台登录。' : '尚未连接 VPS。';
-  $('pick-video').disabled = busy || !ready;
-  $('upload-video').disabled = busy || !ready || !selected;
+  $('server-state').textContent = ready ? (managed() ? '新版服务 · ' : '原版后台 · ') + connectionForm.elements.host.value : connected ? 'SSH 已连接，等待后台登录。' : '尚未连接 VPS。';
+  $('pick-video').disabled = busy || !usable;
+  $('upload-video').disabled = busy || !usable || !selected;
   $('selected-file').textContent = selected ? selected.name + ' · ' + (selected.size / 1048576).toFixed(2) + ' MB' : '选择本机视频文件';
-  $('task-fields').disabled = !workspace;
-  $('create-task').disabled = busy || !uploads.length || !workspace?.targets.length;
+  $('task-fields').disabled = !workspace || !usable;
+  $('create-task').disabled = busy || !usable || !uploads.length || !workspace?.targets.length;
   $('target-fields').disabled = !workspace?.admin;
   $('create-target').disabled = busy || !workspace?.admin;
   $('permission').textContent = workspace && !workspace.admin ? '当前账号仅可查看目标，请用管理员账号添加。' : '由后台管理员添加，流密钥保存在 VPS 上。';
-  for (const button of document.querySelectorAll('[data-sync], [data-control]')) button.disabled = busy || !ready;
+  for (const button of document.querySelectorAll('[data-sync], [data-control]')) button.disabled = busy || !ready || (button.dataset.control === 'start' && !usable);
   $('connection-panel').hidden = mode !== 'connect';
   $('trust-panel').hidden = mode !== 'trust';
   $('login-panel').hidden = mode !== 'login';
   $('dashboard').hidden = mode !== 'dashboard' && !(mode === 'connect' && lastSnapshot);
-  $('connection').textContent = ready ? '后台已登录' : connected ? 'SSH 已连接' : '未连接';
+  const warning = workspace?.managed && (!workspace.online || workspace.tasks.some(t => t.outputs.some(o =>
+    ['error','retry','offline','stalled','hold'].includes(o.state))));
+  $('connection').textContent = warning ? '运行异常 · 查看仪表盘' : ready ? '后台已登录' : connected ? 'SSH 已连接' : '未连接';
+  $('connection').classList.toggle('warning', Boolean(warning));
   $('refresh').disabled = busy || !ready;
   document.querySelectorAll('[data-disconnect]').forEach(button => {
     button.disabled = busy || !connected;
@@ -107,6 +133,7 @@ async function run(operation) {
     message(error.message || '操作失败。');
   } finally {
     busy = false;
+    activity('');
     render();
   }
 }
@@ -117,7 +144,8 @@ async function result(reply) {
   return response.result;
 }
 
-function changeConnection(response) {
+async function changeConnection(response) {
+  navigate('home');
   if (response.kind === 'untrusted') {
     challenge = response.challenge;
     $('fingerprint').textContent = response.fingerprint;
@@ -132,10 +160,13 @@ function changeConnection(response) {
   connectionGeneration++;
   connected = true;
   totp = false;
-  mode = 'login';
+  if (service === 'new') await inspect();
+  else loginScreen();
 }
 
 function showSnapshot(data) {
+  const labels = data.workspace?.managed ? ['素材总数','发送中','推流目标','需关注'] : ['直播源','正在直播的源','直播源转推','视频任务运行中'];
+  document.querySelectorAll('.metric span').forEach((label,i) => {label.textContent = labels[i];});
   $('source-count').textContent = data.sourceCount;
   $('live-count').textContent = data.liveCount;
   $('relay-count').textContent = data.relayCount;
@@ -159,12 +190,30 @@ function showSnapshot(data) {
   const time = new Date(data.syncedAt).toLocaleTimeString('zh-CN');
   $('sync-time').textContent = (connected ? '最后同步 ' : '连接已断开 · 最后同步 ') + time;
   $('video-count').textContent = data.workspace?.tasks.filter(task => task.status === '推流中').length ?? '—';
+  $('overview').hidden = !data.workspace?.managed;
+  if (data.workspace?.managed) showManaged(data);
   updateLists();
 }
 
 async function refresh() {
   const generation = connectionGeneration;
-  const data = await result(api.snapshot());
+  let data;
+  try {
+    data = await result(api.snapshot(filters()));
+  } catch (error) {
+    if (generation === connectionGeneration && lastSnapshot) {
+      $('sync-time').textContent = '同步失败 · 以下为历史记录 · ' + new Date(lastSnapshot.syncedAt).toLocaleTimeString('zh-CN');
+      if (lastSnapshot.workspace?.managed) {
+        lastSnapshot.workspace.online = false;
+        for (const t of lastSnapshot.workspace.tasks) for (const o of t.outputs) {
+          if (['running','starting','retry','queued','stopping'].includes(o.state)) o.state = 'offline';
+        }
+        showManaged(lastSnapshot);
+        updateLists();
+      }
+    }
+    throw error;
+  }
   if (generation !== connectionGeneration) return;
   if (data.kind === 'disconnected') return disconnected();
   if (data.kind === 'login-required') {
@@ -204,9 +253,9 @@ connectionForm.addEventListener('submit', event => {
 });
 $('trust').addEventListener('click', () => run(async () => {
   try {
-    changeConnection(await result(api.trust(challenge)));
+    await changeConnection(await result(api.trust(challenge)));
   } catch (error) {
-    mode = 'connect';
+    if (!connected) mode = 'connect';
     throw error;
   } finally {
     challenge = null;
@@ -220,6 +269,8 @@ $('cancel-trust').addEventListener('click', () => run(async () => {
 loginForm.addEventListener('submit', event => {
   event.preventDefault();
   const input = Object.fromEntries(new FormData(loginForm));
+  input.managed = managed();
+  loginForm.elements.code.value = '';
   loginForm.elements.password.value = '';
   loginForm.elements.totp.value = '';
   run(async () => {
@@ -262,6 +313,16 @@ function refreshInterval() {
 }
 
 function clearSession() {
+  clearAccount();
+  editTarget();
+  cursor = '';
+  plan = null;
+  $('install-form').reset();
+  $('choices').replaceChildren();
+  $('log-job').replaceChildren(new Option('全部任务',''));
+  $('level').value = '';
+  $('install-form').hidden = true;
+  $('period').value = '0';
   selected = null;
   uploads = [];
   $('task-form').reset();
@@ -312,7 +373,8 @@ function updateLogs() {
   const labels = { success: '成功', info: '信息', warning: '警告', error: '错误' };
   const empty = events ? '暂无符合条件的事件' : connected && mode === 'dashboard' ? '暂时无法读取日志' : '登录后显示后台事件';
   list('log-list', visible, empty, entry => [
-    element('time', entry.time), element('span', labels[entry.level] || entry.level,'badge'), element('strong',entry.action)
+    element('time', entry.time), element('span', labels[entry.level] || entry.level,'badge'),
+    element('strong', [entry.job && '任务 #' + entry.job, entry.action, entry.run].filter(Boolean).join(' · '))
   ]);
 }
 
@@ -320,31 +382,37 @@ function updateLists() {
   const ready = connected && mode === 'dashboard';
   const workspace = ready && lastSnapshot?.workspace;
   const hint = ready ? '无法读取视频任务和目标，请检查后台版本并刷新。' : '登录后同步服务器数据';
+  if (workspace?.managed) {
+    uploads = workspace.assets;
+    updateChoices(workspace);
+  }
   options('asset', uploads, '请先上传素材');
   options('target', workspace?.targets || [], '请先添加推流目标');
-  list('uploads', uploads, '本次连接尚未上传视频', item => {
+  list('uploads', uploads, '尚未上传视频', item => {
     const button = element('button','创建任务');
     button.onclick = () => { $('asset').value = item.id; navigate('tasks'); };
-    return [element('strong',item.name),button];
+    return [element('strong',item.name),...(item.digest ? [element('span',(item.size/1048576).toFixed(2)+' MB · SHA-256 '+item.digest.slice(0,12),'muted')] : []),button];
   });
   list('targets', workspace?.targets, workspace ? '暂无推流目标' : hint, target => [
-    element('span','#' + target.id,'badge'),element('strong', target.name)
+    element('span','#' + target.id,'badge'),element('strong', target.name),
+    ...(workspace.managed ? [targetButton(target)] : [])
   ]);
   list('tasks', workspace?.tasks, workspace ? '暂无视频推流任务' : hint, task => {
-    const command = task.status === '推流中' ? 'stop' : 'start';
+    const command = (workspace.managed ? task.active : task.status === '推流中') ? 'stop' : 'start';
     const button = element('button', command === 'start' ? '启动推流' : '停止推流');
     button.dataset.control = command;
     button.onclick = () => {
       const dialog = $('confirm-control');
       $('confirm-title').textContent = '确认' + button.textContent + '？';
       $('confirm-text').textContent = '任务 #' + task.id + '「' + task.name + '」 · 目标「' + task.target + '」' +
-        (command === 'start' ? '。确认后 VPS 将向该目标发送视频。' : '。确认后将中断该任务。');
+        (command === 'start' ? '。确认后将向以上目标发送视频。' + (task.recover ? '异常或服务重启后将自动从头重播。' : '') : '。确认后将停止所有输出并取消重试。');
       dialog.returnValue = 'cancel';
       dialog.onclose = () => {
-        if (dialog.returnValue === 'ok') run(() => operate(api.control({ id: task.id, command })));
+        if (dialog.returnValue === 'ok') run(() => operate(api.control({ id: task.id, command, revision:task.revision })));
       };
       dialog.showModal();
     };
+    if (workspace.managed) return [element('strong','#'+task.id+'  '+task.name),element('span', task.loop ? (task.recover ? '循环 · 自动恢复' : '循环 · 手动恢复') : '播放一次','badge'),button,outputList(task.outputs)];
     return [element('strong', '#' + task.id + '  ' + task.name), element('span', task.target), element('span',task.status,'badge'),button];
   });
   updateLogs();
@@ -356,21 +424,23 @@ async function operate(reply, onSuccess) {
   if (!data || generation !== connectionGeneration) return;
   if (data.kind === 'login-required') return expired();
   if (data.kind === 'disconnected') return disconnected();
-  onSuccess?.(data);
+  await onSuccess?.(data);
   if (data.kind === 'ok') await refresh();
 }
 
-$('level').onchange = updateLogs;
+$('level').onchange = () => managed() ? filterLogs() : updateLogs();
 for (const button of document.querySelectorAll('[data-sync]')) button.onclick = () => run(refresh);
 $('pick-video').onclick = () => run(() => operate(api.pickVideo(), file => { selected = file; }));
 api.onProgress(percent => { $('progress').value = percent; });
 $('upload-video').onclick = () => run(async () => {
+  activity('正在校验并传输视频，请等待服务器确认。');
   $('progress').hidden = false;
   $('progress').value = 0;
   try {
-    await operate(api.upload(), item => {
+    await operate(api.upload(), async item => {
       selected = null;
-      uploads.push(item);
+      if (managed()) await refresh();
+      else uploads.push(item);
       updateLists();
       $('asset').value = item.id;
     });
@@ -382,8 +452,12 @@ for (const type of ['target', 'task']) {
     event.preventDefault();
     run(async () => {
       const input = Object.fromEntries(new FormData(form));
+      if (managed() && type === 'task') {
+        input.targets = new FormData(form).getAll('targets');
+        if (!input.targets.length || input.targets.length > 4) throw new Error('请选择 1 至 4 个推流目标。');
+      }
       if (type === 'target') form.elements.key.value = '';
-      await operate(type === 'target' ? api.addTarget(input) : api.addTask(input), () => form.reset());
+      await operate(type === 'target' ? api.addTarget(input) : api.addTask(input), () => type === 'target' ? editTarget() : form.reset());
     });
   };
 }
@@ -405,6 +479,212 @@ async function preferences(save) {
 }
 
 $('theme').onchange = $('interval').onchange = () => preferences(true);
+function activity(text) {
+  $('activity').textContent = text;
+  $('activity').hidden = !text;
+}
+
+function setService(next) {
+  service = next;
+  lastSnapshot = null;
+  connectionForm.elements.panelPort.value = managed() ? '15301' : '15300';
+  for (const item of document.querySelectorAll('[data-mode]')) item.setAttribute('aria-pressed', String(next === item.dataset.mode));
+  $('intro').textContent = {
+    new:'首次使用请以 root 连接。先只读检查系统和可用资源，确认计划后再部署。',
+    managed:'登录已部署的 v0.3.0 服务，重新同步素材、输出与任务。',
+    legacy:'兼容原版 v20261011-1。支持单目标任务，未提供自动恢复或跨会话素材库。'
+  }[next];
+  $('connect-now').textContent = next === 'new' ? '连接并检查' : '连接';
+  message();
+  render();
+}
+
+function loginScreen(hint) {
+  mode = 'login';
+  loginForm.elements.username.value = managed() ? 'sbadmin' : '';
+  $('login-hint').textContent = hint || '请输入这台服务器的后台账号与密码。';
+  render();
+}
+
+async function inspect() {
+  mode = 'plan';
+  plan = null;
+  $('install-form').reset();
+  $('install-form').hidden = true;
+  $('plan-status').textContent = '正在检查 Linux、Docker、可用内存、磁盘和端口…';
+  render();
+  const generation = connectionGeneration;
+  try {
+    const info = await result(api.deployment({action:'check'}));
+    if (generation !== connectionGeneration || info.kind === 'disconnected') return disconnected();
+    plan = info;
+    const lines = [
+      connectionForm.elements.host.value + ' · ' + info.system + ' · ' + info.cpus + ' 核',
+      '可用内存 ' + info.memory + ' MiB · 可用磁盘 ' + (info.free/1024).toFixed(1) + ' GiB',
+      info.install ? '需从官方软件源安装 Docker Engine、Compose 及相关组件。' : '复用 Docker ' + info.engine,
+      (info.existing ? '检查并启动已有实例，保留账号和数据。' : '新建独立后台与推流服务。') + '目录 ' + info.path,
+      '管理端口 127.0.0.1:' + info.port + ' · 容器随 Docker 启动 · 已授权的任务可能恢复',
+      '镜像 ' + info.image
+    ];
+    $('plan-status').textContent = lines.join('\n');
+    $('new-password').hidden = info.initialized;
+    for (const field of $('new-password').querySelectorAll('input')) field.disabled = info.initialized;
+    $('docker-confirm').hidden = !info.install;
+    $('install-form').elements.docker.required = info.install;
+    $('install-form').hidden = false;
+    $('skip-plan').hidden = !info.initialized;
+    $('deploy-now').textContent = info.existing ? '确认检查并启动' : '确认部署';
+  } catch (error) {
+    $('plan-status').textContent = '检测未通过，可重新检查或返回连接页面。';
+    throw error;
+  }
+}
+
+function filters() {
+  if (!managed() || page !== 'logs') return {};
+  const hours = Number($('period').value);
+  return {job:$('log-job').value, level:$('level').value, id:cursor,
+          stamp: hours ? Math.floor(Date.now()/1000-hours*3600) : ''};
+}
+
+function filterLogs(older = false) {
+  if (busy || mode !== 'dashboard') return;
+  cursor = older ? lastSnapshot?.events.at(-1)?.id : '';
+  run(refresh);
+}
+
+function updateChoices(workspace) {
+  const chosen = new Set(new FormData($('task-form')).getAll('targets'));
+  $('choices').replaceChildren();
+  for (const item of workspace.targets) {
+    const label = element('label','','check');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.name = 'targets';
+    box.value = item.id;
+    box.checked = chosen.has(item.id);
+    label.append(box, item.name);
+    $('choices').append(label);
+  }
+  if (!workspace.targets.length) $('choices').textContent = '请先添加目标或在仪表盘准备双路试播。';
+  const old = $('log-job').value;
+  $('log-job').replaceChildren(new Option('全部任务',''), ...workspace.tasks.map(t=>new Option(t.name, t.id)));
+  if (workspace.tasks.some(t => t.id === old)) $('log-job').value = old;
+}
+
+function outputList(outputs) {
+  const wrap = element('div','','outputs');
+  const names = {queued:'等待启动',starting:'正在连接',running:'发送中',retry:'等待重试',stopped:'已停止',
+    done:'已播完',hold:'待确认',error:'失败',offline:'状态未知',stalled:'进度停滞',stopping:'正在停止'};
+  for (const out of outputs) {
+    const row = element('div','','output');
+    const state = connected ? out.state : 'offline';
+    const progress = [out.run && '运行 ' + out.run, out.seconds + ' 秒',
+      state === 'running' && out.kbps != null && out.kbps+' kbps',
+      out.seen && '最近进度 '+new Date(out.seen*1000).toLocaleTimeString('zh-CN'),
+      state === 'retry' && '第 '+out.attempts+' 次重试 '+new Date(out.due*1000).toLocaleTimeString('zh-CN'),
+      out.reason].filter(Boolean).join(' · ');
+    const evidence = state !== 'running' ? '' : out.received ? '已确认收流 '+new Date(out.received*1000).toLocaleTimeString('zh-CN') :
+      out.internal ? '等待收流' : '请在平台核对收流';
+    row.dataset.state = state;
+    row.append(element('strong',out.name),element('span',names[state] || '未知','badge'),
+      element('span',evidence,'muted'),element('small',progress));
+    wrap.append(row);
+  }
+  return wrap;
+}
+
+function showManaged(data) {
+  const info = data.workspace;
+  const outputs = info.tasks.flatMap(task=>task.outputs);
+  const issues = outputs.filter(o=>['error','retry','offline','stalled','hold'].includes(o.state));
+  $('source-count').textContent = info.assets.length;
+  $('live-count').textContent = connected && info.online ? outputs.filter(o=>o.state==='running').length : '—';
+  $('relay-count').textContent = info.targets.length;
+  $('video-count').textContent = issues.length;
+  $('worker').textContent = !connected ? '离线快照' : info.online ? '执行服务在线' : '心跳异常';
+  $('alert').hidden = connected && info.online && !issues.length;
+  $('alert').textContent = !connected ? '连接已断开，以下为上次同步记录。' : !info.online ?
+    '执行服务心跳中断，请检查 VPS。仍可提交停止指令。' : issues.length+' 路输出需关注，请检查下方原因与重试时间。';
+  list('streams',info.tasks,'还没有任务。可先准备双路试播，验证服务器收流。',task=>[
+    element('strong',task.name),element('span',task.recover ? '允许自动恢复' : '手动恢复','muted'),outputList(task.outputs)
+  ]);
+  $('mfa-state').textContent = (data.twoFactor ? '已启用二步验证。' : '未启用二步验证。') + '密码或二步验证变更后需重新登录。';
+  $('disable').hidden = !data.twoFactor;
+}
+
+function editTarget(target) {
+  const form = $('target-form');
+  form.reset();
+  form.elements.id.value = target?.id || '';
+  $('target-heading').textContent = target ? '更新目标 · 重新填写地址与密钥' : '添加平台账号';
+  $('create-target').textContent = target ? '保存更新' : '添加目标';
+  $('cancel-edit').hidden = !target;
+  if (target) {
+    form.elements.name.value = target.name;
+    form.elements.url.focus();
+  }
+}
+
+function targetButton(target) {
+  if (target.internal) return element('span','仅限试播','badge');
+  const button = element('button','更新地址与密钥');
+  button.onclick = () => editTarget(target);
+  return button;
+}
+
+function clearAccount() {
+  $('account-form').reset();
+  $('seed').textContent = '';
+  $('seed').hidden = $('new-code').hidden = $('bind').hidden = true;
+}
+
+for (const item of document.querySelectorAll('[data-mode]')) item.onclick = () => setService(item.dataset.mode);
+$('task-form').elements.loop.onchange = render;
+$('cancel-edit').onclick = () => editTarget();
+$('log-job').onchange = $('period').onchange = $('latest').onclick = () => filterLogs();
+$('older').onclick = () => filterLogs(true);
+$('inspect').onclick = () => run(inspect);
+$('skip-plan').onclick = () => { $('install-form').reset(); message(); loginScreen(); };
+$('install-form').onsubmit = event => {
+  event.preventDefault();
+  const form = event.target.elements;
+  run(async () => {
+    if (!plan || form.password.value !== form.repeat.value) throw new Error('请确认两次输入的密码一致。');
+    activity('正在部署并等待服务心跳。首次下载镜像可能需要数分钟，请保持连接。');
+    const resultData = await result(api.deployment({action:'install',confirm:form.agree.checked,
+      allowDocker:form.docker.checked,password:form.password.value}).finally(() => {
+        $('install-form').reset();
+        $('install-form').hidden = true;
+        plan = null;
+      }));
+    if (resultData.kind === 'disconnected') return disconnected();
+    if (resultData.ready) loginScreen('部署完成，后台和执行服务均已就绪。请使用 sbadmin 与后台密码登录。');
+  });
+};
+$('rehearse').onclick = () => run(async () => {
+  activity('正在准备测试素材与两个隔离目标…');
+  await operate(api.rehearse());
+  if (mode === 'dashboard') navigate('tasks');
+});
+$('account-form').onsubmit = event => {
+  event.preventDefault();
+  const action = event.submitter.value;
+  run(async () => {
+    const input = Object.fromEntries(new FormData(event.target));
+    if (action==='password' && input.new.length<12) throw new Error('请填写至少 12 个字符的新密码。');
+    if (action==='disable' && !window.confirm('确认关闭二步验证并退出所有会话？')) return;
+    await operate(api.account({...input,action}), data => {
+      if (data.kind==='bind' && page==='settings') {
+        $('seed').hidden = $('new-code').hidden = $('bind').hidden = false;
+        $('seed').textContent = '请在 5 分钟内将此密钥输入验证器，请勿分享或截图。 ' + data.seed;
+      }
+    });
+    if (mode==='login') {navigate('home');message('账号设置已更新，请重新登录。');}
+  });
+};
+
+setService('new');
 navigate('home');
 updateLists();
 preferences(false);

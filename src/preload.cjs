@@ -17,7 +17,10 @@ contextBridge.exposeInMainWorld('streamBridge', {
   trust: challenge => ipcRenderer.invoke('streambridge:trust', challenge),
   cancelTrust: () => ipcRenderer.invoke('streambridge:cancel-trust'),
   login: input => ipcRenderer.invoke('streambridge:login', input),
-  snapshot: () => ipcRenderer.invoke('streambridge:snapshot'),
+  deployment: input => ipcRenderer.invoke('streambridge:deployment', input),
+  rehearse: () => ipcRenderer.invoke('streambridge:rehearse', {}),
+  account: input => ipcRenderer.invoke('streambridge:account', input),
+  snapshot: filter => ipcRenderer.invoke('streambridge:snapshot', filter),
   disconnect: () => ipcRenderer.invoke('streambridge:disconnect'),
   onClosed(callback) {
     ipcRenderer.on('streambridge:closed', () => callback());

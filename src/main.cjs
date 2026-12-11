@@ -6,6 +6,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { Connection } = require('./connection.cjs');
 const { extensions } = require('./workspace.cjs');
+const { deployment } = require('./managed.cjs');
 
 const page = path.join(__dirname, 'index.html');
 let window;
@@ -50,7 +51,7 @@ function registerHandlers() {
   const prefs = path.join(app.getPath('userData'), 'preferences.json');
   const preferences = value => ({
     theme: ['light', 'dark'].includes(value?.theme) ? value.theme : 'system',
-    interval: ['0','15','30','60'].includes(value?.interval) ? value.interval : '15'
+    interval: ['0','5','15','30','60'].includes(value?.interval) ? value.interval : '5'
   });
   handler('preferences', async value => {
     if (value) {
@@ -83,7 +84,8 @@ function registerHandlers() {
     backend.selected = null;
     return data;
   }));
-  for (const action of ['add-task', 'add-target', 'control']) {
+  handler('deployment', input => withBackend(backend => deployment(backend, input)));
+  for (const action of ['add-task', 'add-target', 'control','rehearse','account']) {
     handler(action, input => withBackend(backend => backend.operate(action, input)));
   }
   handler('choose-key', async () => {
@@ -122,9 +124,9 @@ function registerHandlers() {
     const username = secret(input?.username, 128).trim();
     const password = secret(input?.password);
     if (!username || !password) throw new Error('请输入后台用户名和密码。');
-    return backend.login({ username, password });
+    return backend.login(input.managed ? { username, password, managed:true, code:secret(input.code,6) } : { username, password });
   }));
-  handler('snapshot', () => withBackend(backend => backend.snapshot()));
+  handler('snapshot', filter => withBackend(backend => backend.snapshot(filter)));
   handler('disconnect', () => connection.disconnect());
 }
 

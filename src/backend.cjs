@@ -1,13 +1,14 @@
 'use strict';
 
 const http = require('node:http');
+const { managedAction, managedSnapshot, decode } = require('./managed.cjs');
 const { randomUUID } = require('node:crypto');
 const { parseWorkspace, multipart, targetForm } = require('./workspace.cjs');
 
 const TIMEOUT = 10000;
 const BODY_LIMIT = 512 * 1024;
 
-function requestThroughSsh(client, port, path, form, cookie) {
+function requestThroughSsh(client, port, path, form, cookie, token) {
   const upload = form?.stream ? form : null;
   const body = form && !upload ? new URLSearchParams(form).toString() : null;
   return new Promise((resolve, reject) => {
@@ -26,7 +27,7 @@ function requestThroughSsh(client, port, path, form, cookie) {
     const timer = setTimeout(() => {
       request?.destroy();
       finish(new Error('后台连接超时，请检查服务器上的管理端口。'));
-    }, upload ? 60000 : TIMEOUT);
+    }, upload ? 90000 : path === '/v1/rehearse' ? 40000 : TIMEOUT);
 
     try {
       client.forwardOut('127.0.0.1', 0, '127.0.0.1', port, (error, channel) => {
@@ -42,8 +43,17 @@ function requestThroughSsh(client, port, path, form, cookie) {
         agent.createConnection = () => channel;
         const headers = { Accept: 'application/json, text/html', 'Accept-Encoding': 'identity' };
         if (cookie) headers.Cookie = cookie;
+        if (path.startsWith('/v1/')) {
+          headers['X-StreamBridge'] = '3';
+          if (token) headers.Authorization = token;
+        }
         if (upload) {
           headers['Content-Type'] = 'multipart/form-data; boundary=' + upload.boundary;
+          if (upload.digest) {
+            headers['Content-Type'] = 'application/octet-stream';
+            headers['X-SHA256'] = upload.digest;
+            headers['X-Filename'] = upload.filename;
+          }
           headers['Content-Length'] = upload.length;
         } else if (body !== null) {
           headers['Content-Type'] = 'application/x-www-form-urlencoded';
@@ -103,7 +113,7 @@ class Backend {
   }
 
   async request(path, form) {
-    const response = await requestThroughSsh(this.client, this.port, path, form, this.cookie);
+    const response = await requestThroughSsh(this.client, this.port, path, form, this.cookie, this.token);
     for (const header of response.headers['set-cookie'] ?? []) {
       const session = /^session=([A-Za-z0-9_.-]*)(?:;|$)/.exec(header);
       if (session) this.cookie = session[1] ? 'session=' + session[1] : '';
@@ -114,6 +124,19 @@ class Backend {
   async login(form) {
     this.uploads.clear();
     this.workspace = null;
+    if (form.managed) {
+      this.authorized = false;
+      this.token = this.cookie = '';
+      const health = json(await this.request('/health/live'));
+      if (health?.service !== 'streambridge' || health.version !== '0.3.0') throw new Error('该端口未运行匹配的 v0.3.0 服务，请检查部署或切换为原版后台。');
+      const data = decode(await this.request('/v1/login', {username:form.username,password:form.password,code:form.code}));
+      if (!data.token) throw new Error('未收到有效的登录凭证。');
+      this.token = data.token;
+      this.instance = data.instance;
+      this.authorized = true;
+      return {kind:'logged-in'};
+    }
+    this.token = null;
     if (form.totp_code) {
       if (!this.pendingTotp) throw new Error('请先输入后台用户名和密码。');
     } else {
@@ -136,6 +159,7 @@ class Backend {
 
   async operate(action, input, progress) {
     if (!this.authorized) return { kind: 'login-required' };
+    if (this.token) return managedAction(this, action, input, progress);
     let response;
     let expected;
     if (action === 'upload') {
@@ -177,8 +201,9 @@ class Backend {
     return { kind: 'ok' };
   }
 
-  async snapshot() {
+  async snapshot(filter) {
     if (!this.authorized) return { kind: 'login-required' };
+    if (this.token) return managedSnapshot(this, filter);
     const statusResponse = await this.request('/api/status');
     if (statusResponse.status === 302 || statusResponse.status === 401) {
       this.authorized = false;
