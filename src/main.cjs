@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, dialog, ipcMain, session, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, safeStorage, session, shell } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -8,6 +8,7 @@ const { Connection } = require('./connection.cjs');
 const { extensions } = require('./workspace.cjs');
 const { deployment } = require('./managed.cjs');
 const { checkLatest, releasePage } = require('./updates.cjs');
+const { SavedLogin } = require('./saved-login.cjs');
 
 const page = path.join(__dirname, 'index.html');
 let window;
@@ -34,6 +35,23 @@ function secret(value, length = 4096) {
   return typeof value === 'string' && value.length > 0 && value.length <= length ? value : '';
 }
 
+async function sshCredential(profile) {
+  if (profile.auth === 'key') {
+    try {
+      const info = await fs.stat(profile.keyPath);
+      if (!info.isFile() || info.size > 65536) throw new Error();
+      const key = await fs.readFile(profile.keyPath);
+      if (!key.length || key.length > 65536) throw new Error();
+      return { privateKey: key, passphrase: secret(profile.passphrase) || undefined };
+    } catch {
+      throw new Error('无法读取所选私钥。');
+    }
+  }
+  const password = secret(profile.password);
+  if (profile.auth !== 'password' || !password) throw new Error('请输入 VPS 登录密码。');
+  return { password };
+}
+
 async function withBackend(fn) {
   if (panelBusy) throw new Error('正在读取后台，请稍候。');
   const backend = connection.backend;
@@ -50,6 +68,41 @@ async function withBackend(fn) {
 
 function registerHandlers() {
   const prefs = path.join(app.getPath('userData'), 'preferences.json');
+  const savedLogin = new SavedLogin(path.join(app.getPath('userData'), 'saved-login.bin'), safeStorage);
+  let sshProfile;
+  handler('forget-login', () => savedLogin.clear());
+  handler('restore-login', async () => {
+    let profile;
+    try { profile = await savedLogin.load(); }
+    catch { return { kind: 'unavailable', message: '暂时无法读取本机保存的登录记录，请手动连接。' }; }
+    if (!profile) return { kind: 'none' };
+    const { host, port, panelPort, username } = profile.settings;
+    const settings = { host, port, panelPort, username, auth: profile.ssh.auth };
+    try {
+      const credential = await sshCredential(profile.ssh);
+      const response = await connection.connect(settings, credential, profile.fingerprint);
+      if (response.kind !== 'connected') {
+        return { kind: 'unavailable', settings, message: '已保存的主机指纹无法核对。请核实服务器身份后手动连接。' };
+      }
+    } catch (error) {
+      return { kind: 'unavailable', settings, message: '自动重连未完成。' + error.message };
+    }
+    sshProfile = profile.ssh;
+    let snapshot;
+    let message;
+    try {
+      snapshot = await withBackend(backend => backend.restoreSession(profile.session));
+      if (snapshot.kind === 'disconnected') return { kind: 'unavailable', settings, message: '自动重连期间 SSH 连接已关闭。' };
+      if (snapshot.kind === 'login-required') {
+        message = '已恢复 SSH 连接。请重新登录后台。';
+        if (profile.session) await savedLogin.save({ ...profile, session: null }).catch(() => {});
+      }
+    } catch {
+      if (!connection.backend) return { kind: 'unavailable', settings, message: '自动重连期间 SSH 连接已关闭。' };
+      message = '已恢复 SSH 连接。后台会话未能恢复，请检测连接或重新登录。';
+    }
+    return { kind: 'connected', settings, snapshot, message };
+  });
   const preferences = value => ({
     theme: ['light', 'dark'].includes(value?.theme) ? value.theme : 'system',
     interval: ['0','5','15','30','60'].includes(value?.interval) ? value.interval : '5',
@@ -123,26 +176,23 @@ function registerHandlers() {
     return path.basename(keyPath);
   });
   handler('connect', async input => {
+    let profile;
     if (input?.auth === 'key') {
       if (!keyPath) throw new Error('请先从本机选择 SSH 私钥。');
-      let key;
-      try {
-        const info = await fs.stat(keyPath);
-        if (!info.isFile() || info.size > 65536) throw new Error();
-        key = await fs.readFile(keyPath);
-        if (!key.length || key.length > 65536) throw new Error();
-      } catch {
-        throw new Error('无法读取所选私钥。');
-      }
-      return connection.connect(input, { privateKey: key, passphrase: secret(input.passphrase) || undefined });
+      profile = { auth: 'key', keyPath, passphrase: secret(input.passphrase) };
+    } else {
+      profile = { auth: input?.auth, password: secret(input?.password) };
     }
-    const password = secret(input?.password);
-    if (input?.auth !== 'password' || !password) throw new Error('请输入 VPS 登录密码。');
-    return connection.connect(input, { password });
+    const response = await connection.connect(input, await sshCredential(profile));
+    sshProfile = ['connected', 'untrusted'].includes(response.kind) ? profile : null;
+    return response;
   });
   handler('trust', id => connection.trust(id));
-  handler('cancel-trust', () => { connection.clearChallenge(); });
-  handler('login', input => withBackend(backend => {
+  handler('cancel-trust', () => {
+    sshProfile = null;
+    connection.clearChallenge();
+  });
+  handler('login', input => withBackend(async backend => {
     backend.selected = null;
     if (input?.totp) {
       const totp = secret(input.totp, 6);
@@ -152,10 +202,28 @@ function registerHandlers() {
     const username = secret(input?.username, 128).trim();
     const password = secret(input?.password);
     if (!username || !password) throw new Error('请输入后台用户名和密码。');
-    return backend.login(input.managed ? { username, password, managed:true, code:secret(input.code,6) } : { username, password });
+    const response = await backend.login(input.managed ? { username, password, managed:true, code:secret(input.code,6) } : { username, password });
+    if (response.kind !== 'logged-in' || !input.managed || !sshProfile) return response;
+    try {
+      if (input.remember === 'on') {
+        await savedLogin.save({
+          settings: backend.settings, fingerprint: backend.fingerprint, ssh: sshProfile,
+          session: { token: backend.token, instance: backend.instance }
+        });
+        return { ...response, remembered: true };
+      }
+      await savedLogin.clear();
+      return { ...response, remembered: false };
+    } catch {
+      return { ...response, notice: input.remember === 'on' ?
+        '后台已登录，但本机凭据库未能保存登录记录。' : '后台已登录，但未能清除上次保存的记录。' };
+    }
   }));
   handler('snapshot', filter => withBackend(backend => backend.snapshot(filter)));
-  handler('disconnect', () => connection.disconnect());
+  handler('disconnect', () => {
+    sshProfile = null;
+    return connection.disconnect();
+  });
 }
 
 app.whenReady().then(async () => {

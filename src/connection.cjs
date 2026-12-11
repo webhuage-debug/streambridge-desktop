@@ -110,8 +110,10 @@ class Connection {
     this.pending = null;
   }
 
-  activate(client, settings) {
+  activate(client, settings, fingerprint) {
     const backend = new Backend(client, settings.panelPort);
+    backend.settings = settings;
+    backend.fingerprint = fingerprint;
     this.backend = backend;
     client.once('close', () => {
       if (this.backend !== backend) return;
@@ -121,15 +123,18 @@ class Connection {
     return { kind: 'connected' };
   }
 
-  async connect(input, credential) {
+  async connect(input, credential, savedFingerprint) {
     if (this.busy || this.backend) throw new Error('请结束当前连接后再连接其他服务器。');
     this.clearChallenge();
     const settings = parseSettings(input);
     this.busy = true;
     try {
       const known = (await this.trustedHosts()).find(entry => entry.host === settings.host && entry.port === settings.port);
+      if (savedFingerprint && known?.fingerprint !== savedFingerprint) {
+        return { kind: 'changed', expected: savedFingerprint, fingerprint: known?.fingerprint };
+      }
       const result = await dial(settings, credential, known?.fingerprint);
-      if (result.kind === 'ready') return this.activate(result.client, settings);
+      if (result.kind === 'ready') return this.activate(result.client, settings, known.fingerprint);
       if (result.kind === 'changed') {
         return { ...result, expected: known.fingerprint };
       }
@@ -168,7 +173,7 @@ class Connection {
         result.client.destroy();
         throw new Error('无法保存已信任的主机记录。');
       }
-      return this.activate(result.client, settings);
+      return this.activate(result.client, settings, expected);
     } finally {
       this.busy = false;
     }

@@ -64,6 +64,8 @@ function render() {
   const usable = ready && (!managed() || managedReady);
   $('plan').hidden = mode !== 'plan';
   $('managed-code').hidden = !managed();
+  $('remember-label').hidden = !managed();
+  $('forget-login').disabled = busy;
   $('check-health').hidden = !managed();
   $('check-health').disabled = busy || mode !== 'login';
   $('account').hidden = !workspace?.managed;
@@ -303,6 +305,11 @@ loginForm.addEventListener('submit', event => {
     if (!totp) {
       mode = 'dashboard';
       await refresh();
+      if (response.remembered !== undefined) {
+        $('saved-login-status').textContent = response.remembered ?
+          '此设备已保存登录，下次打开时自动重连。' : '此设备未保存登录。';
+      }
+      if (response.notice) message(response.notice);
     }
   });
 });
@@ -364,8 +371,41 @@ function expired() {
   totp = false;
   lastSnapshot = null;
   clearSession();
+  if (managed()) loginForm.elements.username.value = 'sbadmin';
   message('后台登录已失效，请返回仪表盘重新登录。');
 }
+
+async function restoreLogin() {
+  activity('正在检查此设备保存的登录…');
+  const restored = await result(api.restoreLogin());
+  if (restored.kind === 'none') return;
+  if (restored.settings) {
+    setService('managed');
+    for (const [key, value] of Object.entries(restored.settings)) {
+      connectionForm.elements[key].value = value;
+    }
+    $('saved-login-status').textContent = '此设备已保存登录。';
+  }
+  if (restored.kind !== 'connected') {
+    message(restored.message);
+    return;
+  }
+  await changeConnection({ kind: 'connected' });
+  loginForm.elements.remember.checked = true;
+  if (restored.snapshot?.kind === 'snapshot') {
+    lastSnapshot = restored.snapshot;
+    mode = 'dashboard';
+    showSnapshot(lastSnapshot);
+  } else if (restored.message) {
+    $('login-hint').textContent = restored.message;
+  }
+}
+
+$('forget-login').onclick = () => run(async () => {
+  await result(api.forgetLogin());
+  loginForm.elements.remember.checked = false;
+  $('saved-login-status').textContent = '已清除登录记录。下次打开时请手动连接。';
+});
 
 function element(tag, text, className = '') {
   const node = document.createElement(tag);
@@ -792,4 +832,5 @@ setService('new');
 navigate('home');
 updateLists();
 preferences(false).then(checkUpdate);
+run(restoreLogin);
 setInterval(checkUpdate, 60 * 60 * 1000);

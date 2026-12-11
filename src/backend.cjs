@@ -186,6 +186,22 @@ class Backend {
     return { kind: 'logged-in' };
   }
 
+  async restoreSession(session) {
+    if (!session?.token || !session.instance) return { kind: 'login-required' };
+    this.token = session.token;
+    this.instance = session.instance;
+    try {
+      const result = await managedSnapshot(this);
+      if (result.kind === 'snapshot') {
+        this.authorized = true;
+        return result;
+      }
+      return { kind: 'login-required' };
+    } finally {
+      if (!this.authorized) this.token = this.instance = null;
+    }
+  }
+
   async operate(action, input, progress) {
     if (!this.authorized) return { kind: 'login-required' };
     if (this.token) return managedAction(this, action, input, progress);

@@ -6,6 +6,8 @@ contextBridge.exposeInMainWorld('streamBridge', {
   preferences: value => ipcRenderer.invoke('streambridge:preferences', value),
   checkUpdate: useGitHubCli => ipcRenderer.invoke('streambridge:check-update', useGitHubCli),
   openRelease: tag => ipcRenderer.invoke('streambridge:open-release', tag),
+  restoreLogin: () => ipcRenderer.invoke('streambridge:restore-login'),
+  forgetLogin: () => ipcRenderer.invoke('streambridge:forget-login'),
   pickVideo: () => ipcRenderer.invoke('streambridge:pick-video'),
   upload: () => ipcRenderer.invoke('streambridge:upload'),
   addTask: input => ipcRenderer.invoke('streambridge:add-task', input),

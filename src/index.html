@@ -21,7 +21,7 @@
     </nav>
   </header>
   <main>
-    <header class="title"><div><h1 id="page-title">仪表盘</h1><p id="subtitle"></p></div><span class="badge">v0.3.2 · 试用版</span></header>
+    <header class="title"><div><h1 id="page-title">仪表盘</h1><p id="subtitle"></p></div><span class="badge">v0.3.3 · 试用版</span></header>
     <p id="activity" role="status" hidden></p>
     <p id="message" role="alert" hidden></p>
     <div class="panel syncbar" id="gate" hidden><p id="gate-text"></p><button class="primary" data-go="home" id="gate-action">去连接</button></div>
@@ -82,6 +82,7 @@
         <details id="managed-code"><summary>已绑定验证器？填写二步验证码</summary>
           <label>二步验证码<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" disabled></label>
         </details>
+        <label class="check" id="remember-label"><input name="remember" type="checkbox">记住此设备上的登录，下次打开时自动重连</label>
         <div class="actions"><button type="submit" class="primary">登录后台</button><button type="button" id="check-health">检测连接</button><button type="button" id="back-to-login" hidden>返回账号登录</button><button type="button" data-disconnect>断开 SSH</button></div>
       </form>
     </section>
@@ -175,8 +176,13 @@
         <p id="saved" role="status">偏好设置自动保存在本机。</p>
       </section>
       <section class="panel"><h2>服务器连接</h2><p id="server-state"></p><div class="actions"><button data-go="home">返回仪表盘</button><button data-disconnect>断开 SSH</button></div></section>
+      <section class="panel">
+        <h2>记住登录</h2>
+        <p id="saved-login-status" role="status">在新版后台登录时可勾选记住登录。</p>
+        <div class="actions"><button type="button" id="forget-login">忘记已保存的登录</button></div>
+      </section>
       <section class="panel" aria-labelledby="update-title">
-        <div class="syncbar"><h2 id="update-title">关于与更新</h2><span id="update-version" class="badge">v0.3.2</span></div>
+        <div class="syncbar"><h2 id="update-title">关于与更新</h2><span id="update-version" class="badge">v0.3.3</span></div>
         <p id="update-status" role="status">正在准备检查更新…</p>
         <details id="update-details" hidden><summary>查看发布说明</summary><p id="update-notes"></p></details>
         <div class="actions"><button type="button" id="check-update">检查更新</button><button type="button" id="open-release">查看 GitHub 发布</button></div>

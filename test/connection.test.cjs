@@ -119,6 +119,9 @@ test('SSH opens the panel only after trust, synchronizes authenticated data, and
     assert.equal((await connection.connect(settings, { privateKey: loginKey })).kind, 'connected');
     assert.equal(passwordAttempts, 2);
     connection.disconnect();
+    const changedSavedPin = await connection.connect(settings, credential, 'other-saved-fingerprint');
+    assert.equal(changedSavedPin.kind, 'changed');
+    assert.equal(passwordAttempts, 2);
     await ssh.shutdown();
     ssh = localSsh(panelPort, () => passwordAttempts++);
     await listen(ssh.server, port);

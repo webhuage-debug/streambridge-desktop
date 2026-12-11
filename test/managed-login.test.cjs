@@ -74,3 +74,26 @@ test('compatible managed service accepts empty code and rejects incompatible ser
   await assert.rejects(backend.login(credentials), /未运行匹配/);
   assert.equal(backend.authorized,false);
 });
+
+test('a remembered session uses the snapshot endpoint and rejects expired or replaced sessions', async () => {
+  const backend = new Backend(null,15301);
+  const session = {token:'fixture',instance:'expected'};
+  let response = reply({ok:true,instance:'expected',workspace:{managed:true}});
+  backend.request = async (path, form) => {
+    assert.equal(path, '/v1/snapshot?');
+    assert.equal(form, undefined);
+    assert.equal(backend.token, session.token);
+    return response;
+  };
+  assert.equal((await backend.restoreSession(session)).kind, 'snapshot');
+  assert.equal(backend.authorized, true);
+  const expired = new Backend(null,15301);
+  expired.request = async () => ({status:401});
+  assert.deepEqual(await expired.restoreSession(session), {kind:'login-required'});
+  assert.equal(expired.token, null);
+  assert.equal(expired.authorized, false);
+  const replaced = new Backend(null,15301);
+  replaced.request = async () => reply({ok:true,instance:'other'});
+  await assert.rejects(replaced.restoreSession(session), /后台实例已变化/);
+  assert.equal(replaced.token, null);
+});

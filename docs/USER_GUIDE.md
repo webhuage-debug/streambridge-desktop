@@ -1,6 +1,6 @@
-# 使用手册 · v0.3.2
+# 使用手册 · v0.3.3
 
-[返回首页](../README.md) · [下载本版](https://github.com/webhuage-debug/streambridge-desktop/releases/tag/v0.3.2) · [完整试跑单](TESTING.md) · [开发日志](../CHANGELOG.md)
+[返回首页](../README.md) · [下载本版](https://github.com/webhuage-debug/streambridge-desktop/releases/tag/v0.3.3) · [完整试跑单](TESTING.md) · [开发日志](../CHANGELOG.md)
 
 第一次试用可以只准备一台可管理的 Linux VPS。先让应用在服务器内部发送并接收测试画面，核对断开后是否继续运行。确认正常后再接入真实平台。
 
@@ -11,23 +11,23 @@
 **Windows x64**　打开下载目录的 PowerShell，执行以下命令。第一行计算结果应和第二行开头的 64 位摘要一致，忽略大小写。然后双击 EXE 选择安装目录。
 
 ```powershell
-Get-FileHash .\StreamBridge-0.3.2-win-x64.exe -Algorithm SHA256
-Get-Content .\StreamBridge-0.3.2-win-x64.exe.sha256
+Get-FileHash .\StreamBridge-0.3.3-win-x64.exe -Algorithm SHA256
+Get-Content .\StreamBridge-0.3.3-win-x64.exe.sha256
 ```
 
 **macOS**　在「关于本机」查看芯片。Apple 芯片用 arm64，Intel 用 x64。进入下载目录，按实际下载的文件选择其中一行。显示 `OK` 后打开 DMG，将应用拖入「应用程序」。
 
 ```sh
-shasum -a 256 -c StreamBridge-0.3.2-mac-arm64.dmg.sha256
-shasum -a 256 -c StreamBridge-0.3.2-mac-x64.dmg.sha256
+shasum -a 256 -c StreamBridge-0.3.3-mac-arm64.dmg.sha256
+shasum -a 256 -c StreamBridge-0.3.3-mac-x64.dmg.sha256
 ```
 
 **Linux x86-64**　在下载目录先核对摘要，通过后再执行。
 
 ```sh
-sha256sum --check StreamBridge-0.3.2-linux-x86_64.AppImage.sha256
-chmod +x StreamBridge-0.3.2-linux-x86_64.AppImage
-./StreamBridge-0.3.2-linux-x86_64.AppImage
+sha256sum --check StreamBridge-0.3.3-linux-x86_64.AppImage.sha256
+chmod +x StreamBridge-0.3.3-linux-x86_64.AppImage
+./StreamBridge-0.3.3-linux-x86_64.AppImage
 ```
 
 摘要不一致时停止安装，重新从指定版本下载。摘要用于校验文件完整性。Windows 无发行证书签名，macOS 仅临时签名、未公证。被系统策略阻止时请向设备管理员核实，保留系统保护设置。
@@ -61,6 +61,12 @@ SSH 端口通常为 `22`，用于登录 VPS。管理端口位于 VPS 内部，�
 | 推流地址、流密钥 | 保存推流目标 | 对应直播平台的控制台 |
 
 原版与新版的账号、素材、任务各自独立。忘记新版密码时重复检查不会重置密码，请保留实例数据并联系维护者。请勿将私钥、密码、二维码或流密钥写入问题反馈。
+
+### 在本机记住登录
+
+登录新版后台时可以勾选「记住此设备上的登录」。下次启动软件会自动连接上次的 VPS。后台会话有效时，仪表盘会直接同步数据。系统凭据库保存 SSH 登录凭据和后台会话令牌，后台密码与二步验证码只在登录时使用。私钥方式会记录文件位置，移动或替换文件后需要重新选择。
+
+后台重启、账号安全设置改变或会话过期后，按提示重新登录。可在「设置 → 记住登录」清除记录。手动断开 SSH 会结束当前连接，保存的记录用于下次启动。
 
 ## 先在服务器内部试播
 
