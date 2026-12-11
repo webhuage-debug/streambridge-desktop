@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>StreamBridge Desktop</title>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="renderer.js"></script>
+</head>
+<body>
+  <header class="appbar">
+    <div class="top"><strong><span class="mark" aria-hidden="true">S</span>StreamBridge</strong><span id="connection" class="badge">未连接</span></div>
+    <nav aria-label="工作区"><span aria-current="page">仪表盘</span></nav>
+  </header>
+  <main>
+    <header class="title"><div><h1>仪表盘</h1><p>连接 VPS，查看 StreamBridge 后台状态。</p></div><span class="badge">开发预览</span></header>
+    <p id="message" role="alert" hidden></p>
+    <section id="connection-panel" class="panel">
+      <h2>连接已有 VPS</h2>
+      <form id="connection-form">
+        <div class="fields">
+          <label>服务器 IP 或域名<input name="host" maxlength="253" placeholder="192.0.2.40" required></label>
+          <label>服务器用户名<input name="username" maxlength="64" autocomplete="off" required></label>
+          <label>SSH 端口<input name="port" type="number" value="22" min="1" max="65535" required></label>
+          <label>StreamBridge 后台端口<input name="panelPort" type="number" value="15300" min="1" max="65535" required></label>
+          <label>登录方式<select name="auth" id="auth"><option value="password">密码</option><option value="key">SSH 私钥</option></select></label>
+          <label id="password-field">VPS 登录密码<input name="password" type="password" autocomplete="new-password" maxlength="4096" required></label>
+        </div>
+        <div id="key-fields" class="fields" hidden>
+          <div class="key-field"><span>私钥文件</span><div class="actions"><button type="button" id="choose-key">选择私钥</button><small id="key-name">未选择</small></div></div>
+          <label>私钥口令（可选）<input name="passphrase" type="password" autocomplete="new-password" maxlength="4096"></label>
+        </div>
+        <div class="actions"><button type="submit" class="primary">连接</button><span class="muted">后台端口填写服务器上 StreamBridge 监听的端口。</span></div>
+      </form>
+    </section>
+    <section id="trust-panel" class="panel" hidden>
+      <h2>首次连接这台 VPS</h2>
+      <p>从服务商控制台或其他可信来源核对主机指纹，确认后继续登录。</p>
+      <code id="fingerprint"></code>
+      <div class="actions"><button type="button" id="trust" class="primary">确认指纹并连接</button><button type="button" id="cancel-trust">取消</button></div>
+    </section>
+    <section id="login-panel" class="panel" hidden>
+      <h2>登录 StreamBridge 后台</h2>
+      <p>填写该服务器上的 StreamBridge 管理账号。</p>
+      <form id="login-form">
+        <div class="fields" id="login-fields">
+          <label>后台用户名<input name="username" autocomplete="off" maxlength="128" required></label>
+          <label>后台密码<input name="password" type="password" autocomplete="new-password" maxlength="4096" required></label>
+        </div>
+        <label id="totp-field" hidden>二步验证码<input name="totp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" disabled></label>
+        <div class="actions"><button type="submit" class="primary">登录后台</button><button type="button" id="back-to-login" hidden>返回账号登录</button><button type="button" data-disconnect>断开 SSH</button></div>
+      </form>
+    </section>
+    <section id="dashboard" hidden>
+      <div class="panel syncbar"><div><h2>直播数据</h2><p id="sync-time">等待同步</p></div><div class="actions"><button type="button" id="refresh" class="primary">同步数据</button><button type="button" data-disconnect>断开 SSH</button></div></div>
+      <div class="metrics">
+        <div class="metric"><span>直播源</span><strong id="source-count">—</strong></div>
+        <div class="metric"><span>正在直播的源</span><strong id="live-count">—</strong></div>
+        <div class="metric"><span>直播源转推</span><strong id="relay-count">—</strong></div>
+      </div>
+      <div class="columns">
+        <section class="panel"><h2>服务器资源</h2><dl class="resources">
+          <div><dt>CPU</dt><dd id="cpu">—</dd></div><div><dt>内存</dt><dd id="memory">—</dd></div>
+          <div><dt>磁盘</dt><dd id="disk">—</dd></div><div><dt>Swap</dt><dd id="swap">—</dd></div>
+        </dl></section>
+        <section class="panel"><h2>近期事件</h2><ul id="events"></ul></section>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

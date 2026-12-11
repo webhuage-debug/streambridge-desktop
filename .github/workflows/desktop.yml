@@ -1,0 +1,92 @@
+name: Desktop packages
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Windows x64
+            runner: windows-2025
+            target: --win --x64
+            artifact: windows-x64
+            extension: exe
+          - label: macOS Apple Silicon
+            runner: macos-15
+            target: --mac --arm64
+            artifact: macos-arm64
+            extension: dmg
+          - label: macOS Intel
+            runner: macos-15-intel
+            target: --mac --x64
+            artifact: macos-x64
+            extension: dmg
+          - label: Linux x64
+            runner: ubuntu-24.04
+            target: --linux --x64
+            artifact: linux-x64
+            extension: AppImage
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - name: Check release version
+        if: github.ref_type == 'tag'
+        run: node -e "if (process.env.GITHUB_REF_NAME !== 'v' + require('./package.json').version) throw Error('Tag and package.json version differ')"
+      - name: Install locked dependencies
+        run: npm ci --omit=optional
+      - name: Run tests
+        run: npm test
+      - name: Install Electron runtime
+        run: node node_modules/electron/install.js
+      - name: Build desktop installer
+        run: npm run package -- ${{ matrix.target }}
+      - name: Validate installer and write checksum
+        run: node scripts/check-package.cjs ${{ matrix.extension }}
+      - name: Upload installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: StreamBridge-${{ matrix.artifact }}
+          path: |
+            dist/*.${{ matrix.extension }}
+            dist/*.${{ matrix.extension }}.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Create prerelease
+    if: github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: StreamBridge-*
+          merge-multiple: true
+          path: release
+      - name: Check release checksums
+        working-directory: release
+        run: sha256sum --check *.sha256
+      - name: Publish verified installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" release/* --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --generate-notes

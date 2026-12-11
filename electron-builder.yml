@@ -1,0 +1,28 @@
+appId: io.github.webhuagedebug.streambridge
+productName: StreamBridge Desktop
+directories:
+  output: dist
+files:
+  - src/**/*
+  - package.json
+electronDist: node_modules/electron/dist
+asar: true
+npmRebuild: false
+artifactName: StreamBridge-${version}-${os}-${arch}.${ext}
+win:
+  target: nsis
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: false
+  allowToChangeInstallationDirectory: true
+  differentialPackage: false
+mac:
+  category: public.app-category.video
+  target: dmg
+  identity: "-"
+  hardenedRuntime: false
+  notarize: false
+linux:
+  target: AppImage
+  category: AudioVideo

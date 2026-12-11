@@ -1,0 +1,6 @@
+node_modules/
+.npm-cache/
+.electron-cache/
+.electron-win32-x64.zip
+.test-data/
+dist/
