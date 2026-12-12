@@ -9,8 +9,7 @@ contextBridge.exposeInMainWorld('streamBridge', {
   onCloseOptions(callback) {
     ipcRenderer.on('streambridge:close-options', (_event, options) => callback(options));
   },
-  checkUpdate: useGitHubCli => ipcRenderer.invoke('streambridge:check-update', useGitHubCli),
-  openRelease: tag => ipcRenderer.invoke('streambridge:open-release', tag),
+  checkUpdate: () => ipcRenderer.invoke('streambridge:check-update'),
   downloadUpdate: tag => ipcRenderer.invoke('streambridge:download-update', tag),
   installUpdate: tag => ipcRenderer.invoke('streambridge:install-update', tag),
   onUpdateProgress(callback) {

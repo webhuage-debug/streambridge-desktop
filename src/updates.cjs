@@ -35,10 +35,6 @@ function toUpdateInfo(current, release) {
   };
 }
 
-function releasePage(tag) {
-  return typeof tag === 'string' && stableTag.test(tag) ? releases + '/tag/' + tag : releases;
-}
-
 async function githubCli() {
   const candidates = process.platform === 'win32' ?
     [process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean).map(root => path.join(root, 'GitHub CLI', 'gh.exe')) :
@@ -77,7 +73,7 @@ function inspectedRelease(current, release, cli) {
   return { ...info, asset: asset ? { ...asset, cli } : null };
 }
 
-async function checkLatest(current, useGitHubCli) {
+async function checkLatest(current) {
   let needsAccess = false;
   try {
     const response = await fetch('https://api.github.com/' + endpoint, {
@@ -88,20 +84,19 @@ async function checkLatest(current, useGitHubCli) {
     if (response.ok) return inspectedRelease(current, await response.json(), null);
     needsAccess = response.status === 404;
   } catch { /* A network error does not establish that the installed version is current. */ }
-  if (useGitHubCli) {
+  const cli = await githubCli();
+  if (cli) {
     try {
-      const cli = await githubCli();
-      if (cli) {
-        const { stdout } = await promisify(execFile)(cli.executable, ['api', '--hostname', 'github.com', endpoint], {
-          env: cli.env, windowsHide: true, timeout: 10000, maxBuffer: 256 * 1024
-        });
-        return inspectedRelease(current, JSON.parse(stdout), cli);
-      }
+      const { stdout } = await promisify(execFile)(cli.executable, ['api', '--hostname', 'github.com', endpoint], {
+        env: cli.env, windowsHide: true, timeout: 10000, maxBuffer: 256 * 1024
+      });
+      return inspectedRelease(current, JSON.parse(stdout), cli);
     } catch { /* Keep CLI diagnostics and credentials out of the UI. */ }
-    return { status: 'unavailable', current, message: '本机 GitHub CLI 暂时无法读取发布记录。请确认已登录并有仓库权限。' };
   }
   if (needsAccess) {
-    return { status: 'unavailable', current, message: '当前发布记录需要 GitHub 权限。可使用本机已登录的 GitHub CLI 检查。' };
+    return { status: 'unavailable', current, message: cli ?
+      '无法读取私有发布。请确认本机 GitHub CLI 已登录有仓库权限的账号，并重试。' :
+      '当前更新源需要仓库权限。请安装 GitHub CLI 并登录有访问权限的账号后重试。' };
   }
   return { status: 'unavailable', current, message: '暂时无法检查更新，请稍后重试。' };
 }
@@ -180,4 +175,4 @@ async function downloadUpdate(asset, temp, onProgress, abortSignal) {
   }
 }
 
-module.exports = { checkLatest, downloadUpdate, releasePage, toUpdateInfo, updateAsset, writeVerifiedPackage };
+module.exports = { checkLatest, downloadUpdate, toUpdateInfo, updateAsset, writeVerifiedPackage };

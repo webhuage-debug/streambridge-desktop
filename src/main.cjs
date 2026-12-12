@@ -9,7 +9,7 @@ const { spawn } = require('node:child_process');
 const { Connection } = require('./connection.cjs');
 const { extensions } = require('./workspace.cjs');
 const { deployment } = require('./managed.cjs');
-const { checkLatest, downloadUpdate, releasePage } = require('./updates.cjs');
+const { checkLatest, downloadUpdate } = require('./updates.cjs');
 const { SavedLogin } = require('./saved-login.cjs');
 const { checkMediaCodec } = require('./media-check.cjs');
 const { installCloseActions } = require('./window-close.cjs');
@@ -146,22 +146,20 @@ function registerHandlers() {
   });
   const preferences = value => ({
     theme: ['light', 'dark'].includes(value?.theme) ? value.theme : 'system',
-    interval: ['0','5','15','30','60'].includes(value?.interval) ? value.interval : '5',
-    updateGitHubCli: value?.updateGitHubCli === true
+    interval: ['0','5','15','30','60'].includes(value?.interval) ? value.interval : '5'
   });
   let updateRequest;
   let availableUpdate;
   let downloadedUpdate;
-  handler('check-update', useGitHubCli => {
+  handler('check-update', () => {
     if (!updateRequest) {
-      updateRequest = checkLatest(app.getVersion(), useGitHubCli === true).then(({ asset, ...info }) => {
+      updateRequest = checkLatest(app.getVersion()).then(({ asset, ...info }) => {
         availableUpdate = app.isPackaged ? asset : null;
         return { ...info, canDownload: Boolean(availableUpdate) };
       }).finally(() => { updateRequest = null; });
     }
     return updateRequest;
   });
-  handler('open-release', tag => shell.openExternal(releasePage(tag)));
   handler('download-update', async tag => {
     const asset = availableUpdate;
     if (!asset || tag !== asset.tag) throw new Error('请先检查可用的更新。');

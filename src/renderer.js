@@ -28,6 +28,8 @@ let readyUpdateTag;
 const updateButton = $('apply-update');
 const updateStatus = $('update-status');
 const updateProgress = $('update-progress');
+const updateTransfer = $('update-transfer');
+const checkUpdateButton = $('check-update');
 let closeRequest;
 const managed = () => service !== 'legacy';
 const subtitles = {
@@ -596,20 +598,18 @@ for (const type of ['target', 'task']) {
 }
 
 async function preferences(save) {
-  $('theme').disabled = $('interval').disabled = $('update-github-cli').disabled = true;
+  $('theme').disabled = $('interval').disabled = true;
   try {
-    const input = save ? { theme: $('theme').value, interval: $('interval').value,
-      updateGitHubCli: $('update-github-cli').checked } : undefined;
+    const input = save ? { theme: $('theme').value, interval: $('interval').value } : undefined;
     const settings = await result(api.preferences(input));
     document.documentElement.dataset.theme = $('theme').value = settings.theme;
     $('interval').value = settings.interval;
-    $('update-github-cli').checked = settings.updateGitHubCli;
     if (save) $('saved').textContent = '已保存到本机。';
   } catch {
     $('saved').textContent = '无法读写本机设置。';
   } finally {
     refreshInterval();
-    $('theme').disabled = $('interval').disabled = $('update-github-cli').disabled = false;
+    $('theme').disabled = $('interval').disabled = false;
   }
 }
 
@@ -671,57 +671,65 @@ closeOptions.addEventListener('cancel', event => {
 async function checkUpdate() {
   if (checkingUpdate || updateBusy) return;
   checkingUpdate = true;
-  $('check-update').disabled = true;
+  checkUpdateButton.disabled = true;
+  checkUpdateButton.textContent = '检查中…';
   updateButton.disabled = true;
   updateStatus.textContent = '正在检查更新…';
+  let info;
   try {
-    const info = await result(api.checkUpdate($('update-github-cli').checked));
-    $('update-version').textContent = 'v' + info.current;
-    if (info.status === 'unavailable') {
-      updateStatus.textContent = info.message;
-      updateButton.hidden = true;
-      updateProgress.hidden = true;
-      $('open-release').hidden = false;
-      return;
-    }
-    const available = info.status === 'available';
-    releaseTag = info.tag;
-    const ready = available && info.canDownload && readyUpdateTag === info.tag;
-    updateStatus.textContent = ready ? readyUpdateTag + ' 已下载并通过校验。' :
-      available ? '发现新版本 ' + info.tag + '。' : '当前已是最新版本。';
-    $('update-indicator').hidden = !available;
-    document.querySelector('[data-page=settings]').setAttribute('aria-label', available ? '设置，发现新版本' : '设置');
-    $('update-details').hidden = !info.notes;
-    $('update-notes').textContent = info.notes;
-    updateButton.hidden = !info.canDownload;
-    updateButton.textContent = ready ? '安装更新' : '更新新版本';
-    updateProgress.hidden = !ready;
-    $('open-release').hidden = info.canDownload;
+    info = await result(api.checkUpdate());
   } catch {
-    updateStatus.textContent = '暂时无法检查更新，请稍后重试。';
-    updateButton.hidden = true;
-    updateProgress.hidden = true;
-    $('open-release').hidden = false;
-  } finally {
-    checkingUpdate = false;
-    $('check-update').disabled = false;
-    updateButton.disabled = false;
+    info = { status: 'unavailable', message: '暂时无法检查更新，请稍后重试。' };
   }
+  if (info.current) $('update-version').textContent = 'v' + info.current;
+  const available = info.status === 'available';
+  const ready = Boolean(readyUpdateTag && (info.tag === readyUpdateTag || info.status === 'unavailable'));
+  releaseTag = ready ? readyUpdateTag : info.tag;
+  if (info.status === 'unavailable') {
+    updateStatus.textContent = ready ? info.message + ' 已下载的 ' + readyUpdateTag + ' 可以安装。' : info.message;
+  } else if (ready) {
+    updateStatus.textContent = releaseTag + ' 已下载并通过校验。';
+  } else if (available) {
+    updateStatus.textContent = info.canDownload ? '发现新版本 ' + info.tag + '。' :
+      '发现 ' + info.tag + '，当前系统的安装包暂不可下载。';
+  } else {
+    updateStatus.textContent = 'v' + info.current === info.tag ? '当前已是最新版本。' :
+      '当前没有可更新的版本。发布渠道最新为 ' + info.tag + '。';
+  }
+  const actionable = ready || info.canDownload;
+  $('update-indicator').hidden = !actionable;
+  document.querySelector('[data-page=settings]').setAttribute('aria-label', actionable ? '设置，发现新版本' : '设置');
+  $('update-details').hidden = !available || !info.notes;
+  $('update-notes').textContent = available ? info.notes : '';
+  updateButton.hidden = !actionable;
+  updateButton.textContent = ready ? '安装 ' + releaseTag : '下载 ' + releaseTag;
+  if (!ready) updateTransfer.hidden = true;
+  $('update-checked').textContent = '上次检查 ' + new Date().toLocaleTimeString('zh-CN');
+  checkingUpdate = false;
+  checkUpdateButton.disabled = false;
+  checkUpdateButton.textContent = '检查更新';
+  updateButton.disabled = false;
+}
+
+function showUpdateProgress(percent, received, total) {
+  updateProgress.style.setProperty('--download-angle', `${percent * 3.6}deg`);
+  updateProgress.setAttribute('aria-valuenow', percent);
+  $('update-percent').textContent = percent + '%';
+  const mb = bytes => (bytes / 1024 ** 2).toFixed(1);
+  $('update-bytes').textContent = total ? `${mb(received)} / ${mb(total)} MB` : '';
 }
 
 api.onUpdateProgress(({ phase, percent, received, total }) => {
-  updateProgress.value = percent;
-  const mb = bytes => (bytes / 1024 ** 2).toFixed(1);
-  updateStatus.textContent = phase === 'verifying' ? '下载完成，正在校验安装包…' :
-    `正在下载更新 · ${percent}% · ${mb(received)} / ${mb(total)} MB`;
+  if (!updateBusy) return;
+  showUpdateProgress(percent, received, total);
+  if (phase === 'verifying') updateStatus.textContent = '下载完成，正在校验安装包…';
 });
 
 updateButton.onclick = async () => {
   if (updateBusy || checkingUpdate || !releaseTag) return;
   updateBusy = true;
   updateButton.disabled = true;
-  $('check-update').disabled = true;
-  $('update-github-cli').disabled = true;
+  checkUpdateButton.disabled = true;
   const installing = readyUpdateTag === releaseTag;
   try {
     if (installing) {
@@ -730,37 +738,27 @@ updateButton.onclick = async () => {
       if (response?.message) updateStatus.textContent = response.message;
       return;
     }
-    updateProgress.value = 0;
-    updateProgress.hidden = false;
-    updateStatus.textContent = '正在下载更新 · 0%';
+    showUpdateProgress(0);
+    updateTransfer.hidden = false;
+    updateStatus.textContent = '正在下载 ' + releaseTag + '…';
     await result(api.downloadUpdate(releaseTag));
     readyUpdateTag = releaseTag;
-    updateProgress.value = 100;
     updateStatus.textContent = releaseTag + ' 已下载并通过校验。';
-    updateButton.textContent = '安装更新';
+    updateButton.textContent = '安装 ' + releaseTag;
   } catch (error) {
     updateStatus.textContent = error.message;
     if (!installing) {
-      updateProgress.hidden = true;
-      updateButton.textContent = '重新下载';
+      updateTransfer.hidden = true;
+      updateButton.textContent = '重试下载 ' + releaseTag;
     }
   } finally {
     updateBusy = false;
     updateButton.disabled = false;
-    $('check-update').disabled = false;
-    $('update-github-cli').disabled = false;
+    checkUpdateButton.disabled = false;
   }
 };
 
-$('check-update').onclick = checkUpdate;
-$('update-github-cli').onchange = async () => {
-  await preferences(true);
-  await checkUpdate();
-};
-$('open-release').onclick = async () => {
-  try { await result(api.openRelease(releaseTag)); }
-  catch { $('update-status').textContent = '无法打开浏览器，请稍后重试。'; }
-};
+checkUpdateButton.onclick = checkUpdate;
 function activity(text) {
   $('activity').textContent = text;
   $('activity').hidden = !text;

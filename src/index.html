@@ -21,7 +21,7 @@
     </nav>
   </header>
   <main>
-    <header class="title"><div><h1 id="page-title">仪表盘</h1><p id="subtitle"></p></div><span class="badge">v0.3.9 · 试用版</span></header>
+    <header class="title"><div><h1 id="page-title">仪表盘</h1><p id="subtitle"></p></div><span class="badge">v0.3.10 · 试用版</span></header>
     <p id="activity" role="status" hidden></p>
     <p id="message" role="alert" hidden></p>
     <div class="panel syncbar" id="gate" hidden><p id="gate-text"></p><button class="primary" data-go="home" id="gate-action">去连接</button></div>
@@ -184,12 +184,16 @@
         <div class="actions"><button type="button" id="forget-login">忘记已保存的登录</button></div>
       </section>
       <section class="panel" aria-labelledby="update-title">
-        <div class="syncbar"><h2 id="update-title">关于与更新</h2><span id="update-version" class="badge">v0.3.9</span></div>
+        <div class="syncbar"><h2 id="update-title">关于与更新</h2><span id="update-version" class="badge">v0.3.10</span></div>
         <p id="update-status" role="status">正在准备检查更新…</p>
         <details id="update-details" hidden><summary>查看发布说明</summary><p id="update-notes"></p></details>
-        <progress id="update-progress" max="100" aria-label="更新下载进度" hidden></progress>
-        <div class="actions"><button type="button" id="check-update">检查更新</button><button type="button" id="apply-update" class="primary" hidden>更新新版本</button><button type="button" id="open-release">查看 GitHub 发布</button></div>
-        <label class="check"><input type="checkbox" id="update-github-cli">使用本机已登录的 GitHub CLI 检查私有发布</label>
+        <div class="update-transfer" id="update-transfer" hidden>
+          <div class="update-ring" id="update-progress" role="progressbar" aria-label="更新下载进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <strong id="update-percent" aria-hidden="true">0%</strong>
+          </div>
+          <small id="update-bytes"></small>
+        </div>
+        <div class="actions"><button type="button" id="check-update">检查更新</button><button type="button" id="apply-update" class="primary" hidden></button><small id="update-checked"></small></div>
       </section>
       <section class="panel" id="account" hidden>
         <h2>管理员账号 · sbadmin</h2>

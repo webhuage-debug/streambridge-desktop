@@ -7,7 +7,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { Readable } = require('node:stream');
-const { releasePage, toUpdateInfo, updateAsset, writeVerifiedPackage } = require('../src/updates.cjs');
+const { checkLatest, toUpdateInfo, updateAsset, writeVerifiedPackage } = require('../src/updates.cjs');
 
 const release = (tag, extra) => ({ tag_name: tag, draft: false, prerelease: false, ...extra });
 
@@ -20,11 +20,15 @@ test('version checks compare numeric components, rejecting drafts, prereleases a
   assert.equal(toUpdateInfo('0.3.2', release('v1.0.0\n')).status, 'unavailable');
 });
 
-test('release buttons accept only version tags on the project repository', () => {
-  const base = 'https://github.com/webhuage-debug/streambridge-desktop/releases';
-  assert.equal(releasePage(), base);
-  assert.equal(releasePage('https://example.invalid'), base);
-  assert.equal(releasePage('v0.4.0'), base + '/tag/v0.4.0');
+test('checks the project update source and ignores unreleased builds', async t => {
+  t.mock.method(global, 'fetch', async (url, { redirect }) => {
+    assert.equal(url, 'https://api.github.com/repos/webhuage-debug/streambridge-desktop/releases/latest');
+    assert.equal(redirect, 'error');
+    return { ok: true, json: async () => release('v0.3.8') };
+  });
+  assert.deepEqual(await checkLatest('0.3.10'), {
+    status: 'current', current: '0.3.10', tag: 'v0.3.8', title: 'v0.3.8', notes: '', asset: null
+  });
 });
 
 test('updates choose the exact platform asset and require a SHA-256 digest', () => {

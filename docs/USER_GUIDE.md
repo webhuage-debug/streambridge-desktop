@@ -1,6 +1,6 @@
-# 使用手册 · v0.3.9
+# 使用手册 · v0.3.10
 
-[返回首页](../README.md) · [下载本版](https://github.com/webhuage-debug/streambridge-desktop/releases/tag/v0.3.9) · [完整试跑单](TESTING.md) · [开发日志](../CHANGELOG.md)
+[返回首页](../README.md) · [下载本版](https://github.com/webhuage-debug/streambridge-desktop/releases/tag/v0.3.10) · [完整试跑单](TESTING.md) · [开发日志](../CHANGELOG.md)
 
 第一次试用可以只准备一台可管理的 Linux VPS。先让应用在服务器内部发送并接收测试画面，核对断开后是否继续运行。确认正常后再接入真实平台。
 
@@ -11,30 +11,30 @@
 **Windows x64**　打开下载目录的 PowerShell，执行以下命令。第一行计算结果应和第二行开头的 64 位摘要一致，忽略大小写。然后双击 EXE 选择安装目录。
 
 ```powershell
-Get-FileHash .\StreamBridge-0.3.9-win-x64.exe -Algorithm SHA256
-Get-Content .\StreamBridge-0.3.9-win-x64.exe.sha256
+Get-FileHash .\StreamBridge-0.3.10-win-x64.exe -Algorithm SHA256
+Get-Content .\StreamBridge-0.3.10-win-x64.exe.sha256
 ```
 
 **macOS**　在「关于本机」查看芯片。Apple 芯片用 arm64，Intel 用 x64。进入下载目录，按实际下载的文件选择其中一行。显示 `OK` 后打开 DMG，将应用拖入「应用程序」。
 
 ```sh
-shasum -a 256 -c StreamBridge-0.3.9-mac-arm64.dmg.sha256
-shasum -a 256 -c StreamBridge-0.3.9-mac-x64.dmg.sha256
+shasum -a 256 -c StreamBridge-0.3.10-mac-arm64.dmg.sha256
+shasum -a 256 -c StreamBridge-0.3.10-mac-x64.dmg.sha256
 ```
 
 **Linux x86-64**　在下载目录先核对摘要，通过后再执行。
 
 ```sh
-sha256sum --check StreamBridge-0.3.9-linux-x86_64.AppImage.sha256
-chmod +x StreamBridge-0.3.9-linux-x86_64.AppImage
-./StreamBridge-0.3.9-linux-x86_64.AppImage
+sha256sum --check StreamBridge-0.3.10-linux-x86_64.AppImage.sha256
+chmod +x StreamBridge-0.3.10-linux-x86_64.AppImage
+./StreamBridge-0.3.10-linux-x86_64.AppImage
 ```
 
 摘要不一致时停止安装，重新从指定版本下载。摘要用于校验文件完整性。Windows 无发行证书签名，macOS 仅临时签名、未公证。被系统策略阻止时请向设备管理员核实，保留系统保护设置。
 
 ## 在应用里更新
 
-打开「设置 → 关于与更新」，发现新版后点「更新新版本」。下载进度到 100% 且安装包通过校验后，点「安装更新」。仓库私有期间，需要勾选「使用本机已登录的 GitHub CLI 检查私有发布」，且账号有仓库访问权限。连接 VPS 之前也可以更新。
+打开「设置 → 关于与更新」，点击「检查更新」。发现可下载的新版后，点击带版本号的下载按钮，在圆形进度环上查看百分比。安装包下载并校验后即可安装。仓库私有期间，应用会自动尝试使用本机已登录且有仓库访问权限的 GitHub CLI。连接 VPS 之前也可以更新。
 
 Windows 会启动安装向导，请等正在进行的素材上传和 VPS 部署完成再安装。macOS 会打开 DMG，退出旧版后将应用拖进「应用程序」。Linux 会打开下载位置，退出旧版后运行新版 AppImage。v0.3.6 及更早版本请先用新版安装包升级一次。
 
