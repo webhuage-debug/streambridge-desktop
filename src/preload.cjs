@@ -11,6 +11,11 @@ contextBridge.exposeInMainWorld('streamBridge', {
   },
   checkUpdate: useGitHubCli => ipcRenderer.invoke('streambridge:check-update', useGitHubCli),
   openRelease: tag => ipcRenderer.invoke('streambridge:open-release', tag),
+  downloadUpdate: tag => ipcRenderer.invoke('streambridge:download-update', tag),
+  installUpdate: tag => ipcRenderer.invoke('streambridge:install-update', tag),
+  onUpdateProgress(callback) {
+    ipcRenderer.on('streambridge:update-progress', (_event, progress) => callback(progress));
+  },
   restoreLogin: () => ipcRenderer.invoke('streambridge:restore-login'),
   forgetLogin: () => ipcRenderer.invoke('streambridge:forget-login'),
   pickVideo: () => ipcRenderer.invoke('streambridge:pick-video'),

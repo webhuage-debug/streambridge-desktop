@@ -5,10 +5,11 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { randomUUID } = require('node:crypto');
+const { spawn } = require('node:child_process');
 const { Connection } = require('./connection.cjs');
 const { extensions } = require('./workspace.cjs');
 const { deployment } = require('./managed.cjs');
-const { checkLatest, releasePage } = require('./updates.cjs');
+const { checkLatest, downloadUpdate, releasePage } = require('./updates.cjs');
 const { SavedLogin } = require('./saved-login.cjs');
 const { checkMediaCodec } = require('./media-check.cjs');
 const { installCloseActions } = require('./window-close.cjs');
@@ -21,6 +22,8 @@ let panelBusy = false;
 let installingVps = false;
 let closePreference = 'ask';
 let closeChoice;
+let updateDownload;
+let startingInstaller = false;
 
 async function saveClosePreference(preference) {
   if (!['ask', 'background', 'exit'].includes(preference)) throw new Error('请选择有效的关闭窗口方式。');
@@ -147,13 +150,68 @@ function registerHandlers() {
     updateGitHubCli: value?.updateGitHubCli === true
   });
   let updateRequest;
+  let availableUpdate;
+  let downloadedUpdate;
   handler('check-update', useGitHubCli => {
     if (!updateRequest) {
-      updateRequest = checkLatest(app.getVersion(), useGitHubCli === true).finally(() => { updateRequest = null; });
+      updateRequest = checkLatest(app.getVersion(), useGitHubCli === true).then(({ asset, ...info }) => {
+        availableUpdate = app.isPackaged ? asset : null;
+        return { ...info, canDownload: Boolean(availableUpdate) };
+      }).finally(() => { updateRequest = null; });
     }
     return updateRequest;
   });
   handler('open-release', tag => shell.openExternal(releasePage(tag)));
+  handler('download-update', async tag => {
+    const asset = availableUpdate;
+    if (!asset || tag !== asset.tag) throw new Error('请先检查可用的更新。');
+    if (updateDownload || startingInstaller) throw new Error('正在处理更新，请稍候。');
+    if (downloadedUpdate?.tag === tag) return;
+    updateDownload = new AbortController();
+    try {
+      const folder = app.getPath(process.platform === 'linux' ? 'downloads' : 'temp');
+      await fs.mkdir(folder, { recursive: true });
+      const saved = await downloadUpdate(asset, folder, progress => {
+        if (!window.isDestroyed()) window.webContents.send('streambridge:update-progress', progress);
+      }, updateDownload.signal);
+      if (downloadedUpdate && process.platform !== 'linux') {
+        await fs.rm(downloadedUpdate.directory, { recursive: true, force: true }).catch(() => {});
+      }
+      downloadedUpdate = { ...saved, tag };
+    } finally {
+      updateDownload = null;
+    }
+  });
+  handler('install-update', async tag => {
+    if (!downloadedUpdate || tag !== downloadedUpdate.tag || updateDownload || startingInstaller) {
+      throw new Error('请先下载并校验安装包。');
+    }
+    const { file } = downloadedUpdate;
+    if (process.platform === 'linux') {
+      shell.showItemInFolder(file);
+      return { message: '已打开下载位置。退出当前版本后，可打开已校验的新 AppImage。' };
+    }
+    if (process.platform === 'darwin') {
+      if (await shell.openPath(file)) throw new Error('无法打开安装包，请重试。');
+      return { message: '安装镜像已打开。退出当前版本后，将新应用拖入「应用程序」。' };
+    }
+    if (connection.backend?.uploading || installingVps) {
+      throw new Error('请等素材上传或 VPS 部署完成后再安装更新。');
+    }
+    startingInstaller = true;
+    try {
+      const installer = spawn(file, [], { detached: true, stdio: 'ignore' });
+      await new Promise((resolve, reject) => {
+        installer.once('spawn', resolve);
+        installer.once('error', reject);
+      });
+      installer.unref();
+      app.quit();
+    } catch {
+      startingInstaller = false;
+      throw new Error('无法启动安装程序，请重试。');
+    }
+  });
   handler('preferences', async value => {
     if (value) {
       const settings = preferences(value);
@@ -180,6 +238,7 @@ function registerHandlers() {
     return { name, size: stat.size, issue };
   }));
   handler('upload', async () => {
+    if (startingInstaller) throw new Error('正在启动更新，请勿开始新的上传。');
     const backend = connection.backend;
     if (!backend?.selected || !backend.authorized) throw new Error('登录后台并选择视频后再上传。');
     if (backend.uploading) throw new Error('已有视频正在上传。');
@@ -195,6 +254,7 @@ function registerHandlers() {
     }
   });
   handler('deployment', input => withBackend(async backend => {
+    if (startingInstaller && input?.action === 'install') throw new Error('正在启动更新，请勿开始部署。');
     installingVps = input?.action === 'install';
     try { return await deployment(backend, input); }
     finally { installingVps = false; }
@@ -304,6 +364,7 @@ app.whenReady().then(async () => {
     currentWork: () => [
       connection?.backend?.uploading ? '素材正在上传。退出软件会中断本次上传。' : '',
       installingVps ? 'VPS 正在部署。退出后请重新检查部署状态。' : '',
+      updateDownload ? '安装包正在下载。退出软件会中断下载。' : '',
     ].filter(Boolean).join('\n'),
     makeTray(show, quit) {
       const icon = nativeImage.createFromPath(path.join(__dirname, 'assets', 'tray.png'));
@@ -333,5 +394,8 @@ app.whenReady().then(async () => {
   app.quit();
 });
 
-app.on('before-quit', () => connection?.disconnect());
+app.on('before-quit', () => {
+  updateDownload?.abort();
+  connection?.disconnect();
+});
 app.on('window-all-closed', () => app.quit());

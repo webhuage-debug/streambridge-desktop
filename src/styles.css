@@ -30,6 +30,8 @@ svg { width: 17px; height: 17px; stroke: currentColor; stroke-width: 1.8; fill: 
 #update-indicator { width: 7px; height: 7px; border-radius: 50%; background: var(--blue); }
 #update-details summary { cursor: pointer; color: var(--blue); width: fit-content; }
 #update-notes { margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+#update-progress { display: block; width: min(100%, 440px); height: 12px; margin: 12px 0; accent-color: var(--blue); }
+#update-progress[hidden] { display: none; }
 main { max-width: 1080px; margin: auto; padding: 22px clamp(16px,4vw,36px) 30px; display: grid; gap: 15px; }
 h1, h2, p, ul, dl, dd { margin: 0; }
 h1 { font-size: 30px; line-height: 1.25; }

@@ -23,6 +23,11 @@ let cursor = '';
 let managedReady = false;
 let checkingUpdate = false;
 let releaseTag;
+let updateBusy = false;
+let readyUpdateTag;
+const updateButton = $('apply-update');
+const updateStatus = $('update-status');
+const updateProgress = $('update-progress');
 let closeRequest;
 const managed = () => service !== 'legacy';
 const subtitles = {
@@ -655,34 +660,86 @@ closeOptions.addEventListener('cancel', event => {
 });
 
 async function checkUpdate() {
-  if (checkingUpdate) return;
+  if (checkingUpdate || updateBusy) return;
   checkingUpdate = true;
   $('check-update').disabled = true;
-  $('check-update').setAttribute('aria-busy', 'true');
-  $('update-status').textContent = '正在检查更新…';
+  updateButton.disabled = true;
+  updateStatus.textContent = '正在检查更新…';
   try {
     const info = await result(api.checkUpdate($('update-github-cli').checked));
     $('update-version').textContent = 'v' + info.current;
     if (info.status === 'unavailable') {
-      $('update-status').textContent = info.message;
+      updateStatus.textContent = info.message;
+      updateButton.hidden = true;
+      updateProgress.hidden = true;
+      $('open-release').hidden = false;
       return;
     }
     const available = info.status === 'available';
     releaseTag = info.tag;
-    $('update-status').textContent = available ? '发现新版本 ' + info.tag + '。' : '当前已是最新版本。';
+    const ready = available && info.canDownload && readyUpdateTag === info.tag;
+    updateStatus.textContent = ready ? readyUpdateTag + ' 已下载并通过校验。' :
+      available ? '发现新版本 ' + info.tag + '。' : '当前已是最新版本。';
     $('update-indicator').hidden = !available;
     document.querySelector('[data-page=settings]').setAttribute('aria-label', available ? '设置，发现新版本' : '设置');
     $('update-details').hidden = !info.notes;
     $('update-notes').textContent = info.notes;
-    $('open-release').textContent = available ? '前往 GitHub 下载' : '查看 GitHub 发布';
+    updateButton.hidden = !info.canDownload;
+    updateButton.textContent = ready ? '安装更新' : '更新新版本';
+    updateProgress.hidden = !ready;
+    $('open-release').hidden = info.canDownload;
   } catch {
-    $('update-status').textContent = '暂时无法检查更新，请稍后重试。';
+    updateStatus.textContent = '暂时无法检查更新，请稍后重试。';
+    updateButton.hidden = true;
+    updateProgress.hidden = true;
+    $('open-release').hidden = false;
   } finally {
     checkingUpdate = false;
     $('check-update').disabled = false;
-    $('check-update').setAttribute('aria-busy', 'false');
+    updateButton.disabled = false;
   }
 }
+
+api.onUpdateProgress(({ phase, percent }) => {
+  updateProgress.value = percent;
+  updateStatus.textContent = phase === 'verifying' ? '下载完成，正在校验安装包…' : '正在下载更新 · ' + percent + '%';
+});
+
+updateButton.onclick = async () => {
+  if (updateBusy || checkingUpdate || !releaseTag) return;
+  updateBusy = true;
+  updateButton.disabled = true;
+  $('check-update').disabled = true;
+  $('update-github-cli').disabled = true;
+  const installing = readyUpdateTag === releaseTag;
+  try {
+    if (installing) {
+      updateStatus.textContent = '正在打开安装包…';
+      const response = await result(api.installUpdate(releaseTag));
+      if (response?.message) updateStatus.textContent = response.message;
+      return;
+    }
+    updateProgress.value = 0;
+    updateProgress.hidden = false;
+    updateStatus.textContent = '正在下载更新 · 0%';
+    await result(api.downloadUpdate(releaseTag));
+    readyUpdateTag = releaseTag;
+    updateProgress.value = 100;
+    updateStatus.textContent = releaseTag + ' 已下载并通过校验。';
+    updateButton.textContent = '安装更新';
+  } catch (error) {
+    updateStatus.textContent = error.message;
+    if (!installing) {
+      updateProgress.hidden = true;
+      updateButton.textContent = '重新下载';
+    }
+  } finally {
+    updateBusy = false;
+    updateButton.disabled = false;
+    $('check-update').disabled = false;
+    $('update-github-cli').disabled = false;
+  }
+};
 
 $('check-update').onclick = checkUpdate;
 $('update-github-cli').onchange = async () => {
