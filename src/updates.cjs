@@ -124,19 +124,23 @@ function privateDownload(asset, signal) {
   return { stream: child.stdout, completed, stop: () => child.kill() };
 }
 
-async function writeVerifiedPackage(source, destination, asset, onProgress, signal) {
+async function writeVerifiedPackage(source, destination, asset, onProgress, signal, onChunk) {
   const hash = createHash('sha256');
   let received = 0;
   let lastPercent = -1;
+  let lastReport = 0;
   const meter = new Transform({
     transform(chunk, _encoding, callback) {
       received += chunk.length;
       if (received > asset.size) return callback(new Error('安装包大小与发布记录不符，请重新下载。'));
       hash.update(chunk);
+      onChunk?.();
       const percent = Math.floor(100 * received / asset.size);
-      if (percent !== lastPercent) {
+      const now = Date.now();
+      if (percent !== lastPercent || now - lastReport >= 1000) {
         lastPercent = percent;
-        onProgress({ phase: percent === 100 ? 'verifying' : 'downloading', percent });
+        lastReport = now;
+        onProgress({ phase: percent === 100 ? 'verifying' : 'downloading', percent, received, total: asset.size });
       }
       callback(null, chunk);
     },
@@ -149,20 +153,17 @@ async function writeVerifiedPackage(source, destination, asset, onProgress, sign
 
 async function downloadUpdate(asset, temp, onProgress, abortSignal) {
   const stalled = new AbortController();
-  const signal = AbortSignal.any([abortSignal, stalled.signal, AbortSignal.timeout(20 * 60 * 1000)]);
+  const signal = AbortSignal.any([abortSignal, stalled.signal]);
   const directory = await mkdtemp(path.join(temp, 'streambridge-update-'));
   const file = path.join(directory, asset.name);
   const partial = file + '.part';
   let child;
   let transfer;
-  const timeout = setTimeout(() => stalled.abort(), 60000);
+  const timeout = setTimeout(() => stalled.abort(), 120000);
   try {
     if (asset.cli) child = privateDownload(asset, signal);
     const stream = child ? child.stream : await publicDownload(asset, signal);
-    transfer = writeVerifiedPackage(stream, partial, asset, progress => {
-      timeout.refresh();
-      onProgress(progress);
-    }, signal);
+    transfer = writeVerifiedPackage(stream, partial, asset, onProgress, signal, () => timeout.refresh());
     await Promise.all([transfer, child?.completed]);
     await rename(partial, file);
     if (process.platform === 'linux') await chmod(file, 0o700);
@@ -171,6 +172,7 @@ async function downloadUpdate(asset, temp, onProgress, abortSignal) {
     child?.stop();
     await Promise.allSettled([transfer, child?.completed]);
     await rm(directory, { recursive: true, force: true }).catch(() => {});
+    if (stalled.signal.aborted) throw new Error('下载已有两分钟未收到数据，请检查网络后重试。');
     throw new Error(error.message === '安装包校验失败，请重新下载。' || error.message === '安装包大小与发布记录不符，请重新下载。' ?
       error.message : '安装包下载失败。请检查网络、GitHub 权限和本机磁盘空间后重试。');
   } finally {

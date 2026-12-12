@@ -48,7 +48,10 @@ test('installer download reports progress and rejects altered or truncated conte
   const source = (...chunks) => Readable.from(chunks.map(chunk => Buffer.from(chunk)));
   await writeVerifiedPackage(source('abc', 'def'), output, asset, record);
   assert.equal(await fs.readFile(output, 'utf8'), 'abcdef');
-  assert.deepEqual(progress, [{ phase: 'downloading', percent: 50 }, { phase: 'verifying', percent: 100 }]);
+  assert.deepEqual(progress, [
+    { phase: 'downloading', percent: 50, received: 3, total: 6 },
+    { phase: 'verifying', percent: 100, received: 6, total: 6 },
+  ]);
   await assert.rejects(writeVerifiedPackage(source('abcdEf'), path.join(temp, 'changed'), asset, record), /校验失败/);
   await assert.rejects(writeVerifiedPackage(source('abcd'), path.join(temp, 'short'), asset, record), /校验失败/);
   await assert.rejects(writeVerifiedPackage(source('abcdefg'), path.join(temp, 'long'), asset, record), /大小/);

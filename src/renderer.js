@@ -700,9 +700,11 @@ async function checkUpdate() {
   }
 }
 
-api.onUpdateProgress(({ phase, percent }) => {
+api.onUpdateProgress(({ phase, percent, received, total }) => {
   updateProgress.value = percent;
-  updateStatus.textContent = phase === 'verifying' ? '下载完成，正在校验安装包…' : '正在下载更新 · ' + percent + '%';
+  const mb = bytes => (bytes / 1024 ** 2).toFixed(1);
+  updateStatus.textContent = phase === 'verifying' ? '下载完成，正在校验安装包…' :
+    `正在下载更新 · ${percent}% · ${mb(received)} / ${mb(total)} MB`;
 });
 
 updateButton.onclick = async () => {
