@@ -10,6 +10,7 @@ const { extensions } = require('./workspace.cjs');
 const { deployment } = require('./managed.cjs');
 const { checkLatest, releasePage } = require('./updates.cjs');
 const { SavedLogin } = require('./saved-login.cjs');
+const { checkMediaCodec } = require('./media-check.cjs');
 const { installCloseActions } = require('./window-close.cjs');
 
 const page = path.join(__dirname, 'index.html');
@@ -173,8 +174,10 @@ function registerHandlers() {
     if (!stat.isFile() || !stat.size || !extensions.includes(path.extname(file).slice(1).toLowerCase())) {
       throw new Error('请选择有效的视频文件。');
     }
-    backend.selected = { name: path.basename(file), path: file, size: stat.size };
-    return { name: backend.selected.name, size: stat.size };
+    const name = path.basename(file);
+    const issue = backend.token ? await checkMediaCodec(file, stat.size) : '';
+    backend.selected = issue ? null : { name, path: file, size: stat.size };
+    return { name, size: stat.size, issue };
   }));
   handler('upload', async () => {
     const backend = connection.backend;

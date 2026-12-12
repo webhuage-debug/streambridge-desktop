@@ -21,7 +21,7 @@
     </nav>
   </header>
   <main>
-    <header class="title"><div><h1 id="page-title">仪表盘</h1><p id="subtitle"></p></div><span class="badge">v0.3.5 · 试用版</span></header>
+    <header class="title"><div><h1 id="page-title">仪表盘</h1><p id="subtitle"></p></div><span class="badge">v0.3.6 · 试用版</span></header>
     <p id="activity" role="status" hidden></p>
     <p id="message" role="alert" hidden></p>
     <div class="panel syncbar" id="gate" hidden><p id="gate-text"></p><button class="primary" data-go="home" id="gate-action">去连接</button></div>
@@ -117,8 +117,9 @@
           <strong id="selected-file">选择本机视频文件</strong>
           <p id="formats">MP4 · H.264 视频 · AAC 音频或无声 · 最多 16 GiB</p>
           <div class="actions"><button id="pick-video">选择视频</button><button class="primary" id="upload-video">开始上传</button></div>
-          <progress hidden id="progress" max="100" value="0"></progress>
-          <p id="upload-state" role="status"></p>
+          <progress hidden id="progress" max="100" value="0" aria-label="上传进度"></progress>
+          <p id="upload-state" role="status" class="upload-result" hidden></p>
+          <p id="upload-error" role="alert" class="upload-result" hidden></p>
         </div>
       </section>
       <section class="panel"><h2 id="library">服务器素材库</h2><div id="uploads"></div></section>
@@ -183,7 +184,7 @@
         <div class="actions"><button type="button" id="forget-login">忘记已保存的登录</button></div>
       </section>
       <section class="panel" aria-labelledby="update-title">
-        <div class="syncbar"><h2 id="update-title">关于与更新</h2><span id="update-version" class="badge">v0.3.5</span></div>
+        <div class="syncbar"><h2 id="update-title">关于与更新</h2><span id="update-version" class="badge">v0.3.6</span></div>
         <p id="update-status" role="status">正在准备检查更新…</p>
         <details id="update-details" hidden><summary>查看发布说明</summary><p id="update-notes"></p></details>
         <div class="actions"><button type="button" id="check-update">检查更新</button><button type="button" id="open-release">查看 GitHub 发布</button></div>

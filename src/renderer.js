@@ -88,7 +88,7 @@ function render() {
   $('gate-action').textContent = connected ? '去登录' : '去连接';
   $('server-state').textContent = ready ? (managed() ? '新版服务 · ' : '原版后台 · ') + connectionForm.elements.host.value : connected ? 'SSH 已连接，等待后台登录。' : '尚未连接 VPS。';
   $('pick-video').disabled = uploading || busy || !usable;
-  $('upload-video').disabled = uploading || busy || !usable || !selected;
+  $('upload-video').disabled = uploading || busy || !usable || !selected || Boolean(selected.issue);
   $('upload-video').textContent = uploading ? '上传处理中…' : '开始上传';
   $('selected-file').textContent = selected ? selected.name + ' · ' + (selected.size / 1048576).toFixed(2) + ' MB' : '选择本机视频文件';
   $('task-fields').disabled = !workspace || !usable;
@@ -344,9 +344,9 @@ function refreshInterval() {
 
 function clearSession() {
   rendered.clear();
+  if (uploading) uploadStatus('error', '上传连接已结束，尚未确认入库。重新连接后先检查素材库，再决定是否重新上传。');
   uploading = false;
   $('progress').hidden = true;
-  $('upload-state').textContent = '';
   clearAccount();
   editTarget();
   cursor = '';
@@ -508,19 +508,34 @@ async function operate(reply, onSuccess) {
 
 $('level').onchange = () => managed() ? filterLogs() : updateLogs();
 for (const button of document.querySelectorAll('[data-sync]')) button.onclick = () => run(refresh);
-$('pick-video').onclick = () => run(() => operate(api.pickVideo(), file => { selected = file; }));
+function uploadStatus(state, text) {
+  const failed = state === 'error';
+  const status = $('upload-state');
+  const alert = $('upload-error');
+  status.dataset.state = state;
+  status.textContent = failed ? '' : text;
+  status.hidden = failed || !text;
+  alert.textContent = failed ? text : '';
+  alert.hidden = !failed;
+}
+
+$('pick-video').onclick = () => run(() => operate(api.pickVideo(), file => {
+  selected = file;
+  if (file.issue) uploadStatus('error', '无法上传。' + file.issue);
+  else uploadStatus('', '');
+}));
 api.onProgress(percent => {
   if (!uploading) return;
   $('progress').value = percent;
-  $('upload-state').textContent = percent === 100 ? '服务器正在校验文件…' : '已传输 ' + percent + '%';
+  uploadStatus('active', percent === 100 ? '传输完成，正在等待服务器校验入库…' : '已传输 ' + percent + '%');
 });
 $('upload-video').onclick = async () => {
-  if (uploading || busy || !selected) return;
+  if (uploading || busy || !selected || selected.issue) return;
   const generation = connectionGeneration;
   uploading = true;
   render();
   message();
-  $('upload-state').textContent = '正在准备视频并计算校验值…';
+  uploadStatus('active', '正在准备视频并计算校验值…');
   $('progress').hidden = false;
   $('progress').value = 0;
   try {
@@ -529,7 +544,7 @@ $('upload-video').onclick = async () => {
     if (item.kind === 'login-required') return expired();
     if (item.kind === 'disconnected') return disconnected();
     selected = null;
-    $('upload-state').textContent = '上传完成 · ' + item.name;
+    uploadStatus('success', '上传完成，已入库 · ' + item.name);
     while (busy && generation === connectionGeneration) await new Promise(resolve => setTimeout(resolve,100));
     if (generation !== connectionGeneration || mode !== 'dashboard') return;
     await run(async () => {
@@ -539,7 +554,9 @@ $('upload-video').onclick = async () => {
       $('asset').value = item.id;
     });
   } catch (error) {
-    if (generation === connectionGeneration) $('upload-state').textContent = error.message || '上传失败，请重试。';
+    if (generation === connectionGeneration) {
+      uploadStatus('error', '上传失败。' + (error.message || '请重试。'));
+    }
   } finally {
     if (generation === connectionGeneration) {
       uploading = false;

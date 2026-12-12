@@ -97,6 +97,9 @@ progress { accent-color: var(--blue); width: min(380px,100%); }
 .upload-box { border: 1px dashed var(--line); background: var(--base); border-radius: 12px; }
 .upload-box strong { color: var(--ink); font-size: 16px; }
 .upload-box svg { width: 32px; height: 32px; color: var(--blue); }
+.upload-result { width: min(100%, 510px); border-radius: 9px; padding: 9px 12px; }
+#upload-error { color: var(--error); background: var(--error-bg); text-align: left; }
+#upload-state[data-state=success] { color: light-dark(#006745,#94f2ca); background: light-dark(#dff5eb,#17483d); }
 .row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); flex-wrap: wrap; overflow-wrap: anywhere; }
 .row > strong { flex: 1; min-width: 120px; }
 #gate { border-left: 4px solid var(--blue); }
