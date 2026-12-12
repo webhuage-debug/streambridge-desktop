@@ -6,7 +6,7 @@ const { EventEmitter, once } = require('node:events');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const { installCloseActions } = require('../src/window-close.cjs');
 
-function fixture(platform = 'win32') {
+function fixture(platform = 'win32', behavior = {}) {
   const app = new EventEmitter();
   const window = new EventEmitter();
   let visible = true, minimized = false, trayDestroyed = false;
@@ -53,6 +53,7 @@ function fixture(platform = 'win32') {
       return { destroy() { trayDestroyed = true; } };
     },
     currentWork: () => '素材正在上传。',
+    ...behavior,
   });
   return result;
 }
@@ -104,4 +105,43 @@ test('on Linux the background action minimizes and an explicit quit still exits'
   const exiting = once(d.app,'exiting');
   d.choose(1);
   assert.deepEqual(await exiting,[false]);
+});
+
+test('remembered quit asks during local work, and restoring a remembered background window skips the dialog', async () => {
+  let choice;
+  let preference = 'exit';
+  let work = '素材正在上传。';
+  const d = fixture('win32', {
+    currentWork: () => work,
+    getPreference: () => preference,
+    savePreference: async next => { preference = next; },
+    requestChoice: options => new Promise(resolve => { choice = { options, resolve }; }),
+  });
+  d.close();
+  assert.deepEqual(choice.options, {minimizes:false, work});
+  choice.resolve({action:'cancel',remember:true});
+  await tick();
+  assert.equal(preference,'exit');
+  d.close();
+  choice.resolve({action:'background',remember:true});
+  await tick();
+  assert.equal(preference,'background');
+  assert.equal(d.visible,false);
+  d.app.emit('second-instance');
+  assert.equal(d.visible,true);
+  work = '';
+  choice = null;
+  d.close();
+  assert.equal(choice,null);
+  assert.equal(d.visible,false);
+});
+
+test('unavailable renderer falls back to the native dialog', async () => {
+  const d = fixture('win32', { requestChoice: () => null });
+  d.close();
+  await tick();
+  assert.equal(d.dialogCalls,1);
+  d.choose(2);
+  await tick();
+  assert.equal(d.visible,true);
 });

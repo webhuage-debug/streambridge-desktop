@@ -1,6 +1,7 @@
 'use strict';
 
-function installCloseActions({ app, window, dialog, makeTray, platform, currentWork }) {
+function installCloseActions({ app, window, dialog, makeTray, platform, currentWork,
+  requestChoice, getPreference = () => 'ask', savePreference }) {
   let quitting = false;
   let asking = false;
   let tray;
@@ -29,10 +30,30 @@ function installCloseActions({ app, window, dialog, makeTray, platform, currentW
     if (asking || quitting || window.isDestroyed()) return;
     asking = true;
     try {
+      const work = currentWork();
+      const preference = getPreference();
+      if (!fromTray && preference === 'background') return stayInBackground();
+      if (!fromTray && preference === 'exit' && !work) return app.quit();
+
+      if (!fromTray && requestChoice) {
+        const choice = await requestChoice({ minimizes: platform === 'linux', work });
+        if (quitting || window.isDestroyed()) return;
+        if (choice) {
+          if (choice.action === 'cancel') return;
+          if (!['background', 'exit'].includes(choice.action)) return;
+          if (choice.remember) {
+            try { await savePreference(choice.action); }
+            catch (error) { console.error('Unable to save close preference:', error.message); }
+          }
+          if (choice.action === 'background') stayInBackground();
+          else app.quit();
+          return;
+        }
+      }
       const detail = [
         platform === 'linux' ? '后台运行会将窗口最小化并保持登录。' :
           '后台运行会隐藏窗口并保持登录，可从系统托盘重新打开。',
-        currentWork(),
+        work,
         'VPS 上已经启动的直播会继续运行。',
       ].filter(Boolean).join('\n');
       const background = '后台运行';

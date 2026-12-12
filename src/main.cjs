@@ -4,6 +4,7 @@ const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, safeStorage, ses
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { randomUUID } = require('node:crypto');
 const { Connection } = require('./connection.cjs');
 const { extensions } = require('./workspace.cjs');
 const { deployment } = require('./managed.cjs');
@@ -17,6 +18,35 @@ let connection;
 let keyPath = null;
 let panelBusy = false;
 let installingVps = false;
+let closePreference = 'ask';
+let closeChoice;
+
+async function saveClosePreference(preference) {
+  if (!['ask', 'background', 'exit'].includes(preference)) throw new Error('请选择有效的关闭窗口方式。');
+  const file = path.join(app.getPath('userData'), 'close-preference');
+  await fs.writeFile(file + '.new', preference, { mode: 0o600 });
+  await fs.rename(file + '.new', file);
+  closePreference = preference;
+  return preference;
+}
+
+function requestCloseChoice(options) {
+  if (window.webContents.isLoadingMainFrame() || window.webContents.isCrashed() || !window.isVisible()) return null;
+  return new Promise(resolve => {
+    const id = randomUUID();
+    function finish(choice) {
+      closeChoice = null;
+      window.webContents.removeListener('did-start-loading', abandon);
+      window.webContents.removeListener('render-process-gone', abandon);
+      resolve(choice);
+    }
+    function abandon() { finish({ action: 'cancel' }); }
+    closeChoice = { id, finish };
+    window.webContents.once('did-start-loading', abandon);
+    window.webContents.once('render-process-gone', abandon);
+    window.webContents.send('streambridge:close-options', { id, ...options });
+  });
+}
 
 function handler(name, fn) {
   ipcMain.handle('streambridge:' + name, async (event, payload) => {
@@ -69,6 +99,11 @@ async function withBackend(fn) {
 }
 
 function registerHandlers() {
+  handler('close-preference', value => value === undefined ? closePreference : saveClosePreference(value));
+  handler('close-choice', input => {
+    if (!closeChoice || input?.id !== closeChoice.id || !['background', 'exit', 'cancel'].includes(input.action)) return;
+    closeChoice.finish({ action: input.action, remember: input.remember === true });
+  });
   const prefs = path.join(app.getPath('userData'), 'preferences.json');
   const savedLogin = new SavedLogin(path.join(app.getPath('userData'), 'saved-login.bin'), safeStorage);
   let sshProfile;
@@ -239,6 +274,8 @@ app.whenReady().then(async () => {
   }
   const data = app.getPath('userData');
   await fs.mkdir(data, { recursive: true });
+  const preferredClose = await fs.readFile(path.join(data, 'close-preference'), 'utf8').catch(() => '');
+  if (['background', 'exit'].includes(preferredClose)) closePreference = preferredClose;
   const rendererSession = session.fromPartition('streambridge-local');
   rendererSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   rendererSession.setPermissionCheckHandler(() => false);
@@ -258,6 +295,9 @@ app.whenReady().then(async () => {
   window.webContents.on('will-attach-webview', event => event.preventDefault());
   installCloseActions({
     app, window, dialog, platform: process.platform,
+    requestChoice: requestCloseChoice,
+    getPreference: () => closePreference,
+    savePreference: saveClosePreference,
     currentWork: () => [
       connection?.backend?.uploading ? '素材正在上传。退出软件会中断本次上传。' : '',
       installingVps ? 'VPS 正在部署。退出后请重新检查部署状态。' : '',

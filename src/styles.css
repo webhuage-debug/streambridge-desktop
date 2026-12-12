@@ -105,6 +105,49 @@ dialog { max-width: min(420px,90%); border-radius: 16px; color: inherit; backgro
 dialog p { margin: 12px 0 20px; }
 dialog .actions { justify-content: flex-end; }
 dialog::backdrop { background: #0a1a3859; }
+#close-options {
+  width: min(492px, calc(100% - 36px));
+  max-width: none;
+  max-height: calc(100% - 36px);
+  padding: 0;
+  border-radius: 20px;
+  box-shadow: 0 22px 65px #0a18354f;
+}
+#close-options::backdrop { background: #16243e7d; backdrop-filter: blur(5px); }
+#close-options form { gap: 18px; padding: clamp(18px, 5vw, 28px); }
+#close-options p { margin: 0; }
+.close-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; }
+.close-heading h2 { font-size: 24px; line-height: 1.25; margin: 0 0 7px; }
+.close-cancel { flex: none; line-height: 1; font-size: 23px; padding: 4px 9px 6px; background: transparent; color: var(--muted); }
+.close-choices { display: grid; gap: 10px; }
+.close-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 13px;
+  padding: 13px 15px;
+  text-align: left;
+  border-radius: 13px;
+  border-inline-start: 3px solid var(--blue);
+}
+.close-option strong { display: block; font-size: 16px; }
+.close-option small { display: block; margin-top: 3px; font-size: 13px; font-weight: 400; }
+.close-symbol {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  color: var(--blue);
+  background: var(--accent);
+  font-size: 20px;
+}
+.close-exit { border-inline-start-color: var(--error); }
+.close-exit .close-symbol { color: var(--error); background: var(--error-bg); }
+.close-exit:enabled:hover { border-color: var(--error); }
+.close-arrow { font-size: 22px; color: var(--muted); }
+.close-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; border-top: 1px solid var(--line); padding-top: 15px; }
+#close-work { color: var(--error); background: var(--error-bg); padding: 10px 12px; border-radius: 9px; white-space: pre-line; }
 @media (max-width: 730px) {
   nav { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); }
   nav button { padding: 7px 2px; gap: 5px; }

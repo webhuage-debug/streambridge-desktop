@@ -4,6 +4,11 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('streamBridge', {
   preferences: value => ipcRenderer.invoke('streambridge:preferences', value),
+  closePreference: value => ipcRenderer.invoke('streambridge:close-preference', value),
+  chooseClose: value => ipcRenderer.invoke('streambridge:close-choice', value),
+  onCloseOptions(callback) {
+    ipcRenderer.on('streambridge:close-options', (_event, options) => callback(options));
+  },
   checkUpdate: useGitHubCli => ipcRenderer.invoke('streambridge:check-update', useGitHubCli),
   openRelease: tag => ipcRenderer.invoke('streambridge:open-release', tag),
   restoreLogin: () => ipcRenderer.invoke('streambridge:restore-login'),

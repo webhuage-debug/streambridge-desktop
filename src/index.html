@@ -21,7 +21,7 @@
     </nav>
   </header>
   <main>
-    <header class="title"><div><h1 id="page-title">仪表盘</h1><p id="subtitle"></p></div><span class="badge">v0.3.4 · 试用版</span></header>
+    <header class="title"><div><h1 id="page-title">仪表盘</h1><p id="subtitle"></p></div><span class="badge">v0.3.5 · 试用版</span></header>
     <p id="activity" role="status" hidden></p>
     <p id="message" role="alert" hidden></p>
     <div class="panel syncbar" id="gate" hidden><p id="gate-text"></p><button class="primary" data-go="home" id="gate-action">去连接</button></div>
@@ -172,6 +172,7 @@
         <div class="fields">
           <label>外观<select id="theme"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
           <label>后台数据同步<select id="interval"><option value="5">每 5 秒</option><option value="15">每 15 秒</option><option value="30">每 30 秒</option><option value="60">每 60 秒</option><option value="0">仅手动同步</option></select></label>
+          <label>关闭窗口时<select id="close-preference"><option value="ask">每次询问</option><option value="background">后台运行</option><option value="exit">退出软件</option></select></label>
         </div>
         <p id="saved" role="status">偏好设置自动保存在本机。</p>
       </section>
@@ -182,7 +183,7 @@
         <div class="actions"><button type="button" id="forget-login">忘记已保存的登录</button></div>
       </section>
       <section class="panel" aria-labelledby="update-title">
-        <div class="syncbar"><h2 id="update-title">关于与更新</h2><span id="update-version" class="badge">v0.3.4</span></div>
+        <div class="syncbar"><h2 id="update-title">关于与更新</h2><span id="update-version" class="badge">v0.3.5</span></div>
         <p id="update-status" role="status">正在准备检查更新…</p>
         <details id="update-details" hidden><summary>查看发布说明</summary><p id="update-notes"></p></details>
         <div class="actions"><button type="button" id="check-update">检查更新</button><button type="button" id="open-release">查看 GitHub 发布</button></div>
@@ -203,6 +204,31 @@
         </form>
       </section>
     </div>
+    <dialog id="close-options" aria-labelledby="close-title" aria-describedby="close-context">
+      <form method="dialog">
+        <header class="close-heading">
+          <div><h2 id="close-title">关闭窗口</h2><p id="close-context">VPS 上已启动的直播会继续运行。</p></div>
+          <button class="close-cancel" value="cancel" aria-label="取消关闭" autofocus>×</button>
+        </header>
+        <p id="close-work" role="status" hidden></p>
+        <div class="close-choices">
+          <button class="close-option" value="background">
+            <span class="close-symbol" aria-hidden="true">↓</span>
+            <span><strong>后台运行</strong><small id="close-background-text">保留登录和连接，从系统托盘恢复窗口</small></span>
+            <span class="close-arrow" aria-hidden="true">›</span>
+          </button>
+          <button class="close-option close-exit" value="exit">
+            <span class="close-symbol" aria-hidden="true">↗</span>
+            <span><strong>退出软件</strong><small>关闭桌面程序并断开 SSH</small></span>
+            <span class="close-arrow" aria-hidden="true">›</span>
+          </button>
+        </div>
+        <footer class="close-footer">
+          <label class="check"><input type="checkbox" id="close-remember">记住我的选择</label>
+          <small>可在设置中更改</small>
+        </footer>
+      </form>
+    </dialog>
     <dialog id="confirm-control">
       <h2 id="confirm-title"></h2><p id="confirm-text"></p>
       <form method="dialog" class="actions"><button value="cancel" autofocus>取消</button><button class="primary" value="ok">确认</button></form>

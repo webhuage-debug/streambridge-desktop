@@ -23,6 +23,7 @@ let cursor = '';
 let managedReady = false;
 let checkingUpdate = false;
 let releaseTag;
+let closeRequest;
 const managed = () => service !== 'legacy';
 const subtitles = {
   home: '连接 VPS，查看直播数据和服务器状态。',
@@ -36,6 +37,7 @@ const subtitles = {
 function navigate(next) {
   if (page === 'settings' && next !== page) clearAccount();
   page = next;
+  if (page === 'settings') void readClosePreference();
   for (const button of document.querySelectorAll('[data-page]')) {
     if (button.dataset.page === page) {
       button.setAttribute('aria-current','page');
@@ -581,6 +583,59 @@ async function preferences(save) {
 }
 
 $('theme').onchange = $('interval').onchange = () => preferences(true);
+
+async function readClosePreference() {
+  try { $('close-preference').value = await result(api.closePreference()); }
+  catch { $('saved').textContent = '无法读取关闭窗口设置。'; }
+}
+
+$('close-preference').onchange = async event => {
+  const field = event.target;
+  field.disabled = true;
+  try {
+    field.value = await result(api.closePreference(field.value));
+    $('saved').textContent = '已保存关闭窗口设置。';
+  } catch {
+    await readClosePreference();
+    $('saved').textContent = '无法保存关闭窗口设置。';
+  } finally {
+    field.disabled = false;
+  }
+};
+
+const closeOptions = $('close-options');
+api.onCloseOptions(options => {
+  closeRequest = options.id;
+  closeOptions.returnValue = 'cancel';
+  $('close-work').textContent = options.work;
+  $('close-work').hidden = !options.work;
+  $('close-background-text').textContent = options.minimizes ?
+    '保留登录和连接，从任务栏恢复窗口' : '保留登录和连接，从系统托盘恢复窗口';
+  $('close-remember').checked = false;
+  if (!closeOptions.open) closeOptions.showModal();
+});
+async function chooseClose(action) {
+  if (!closeRequest) return;
+  const id = closeRequest;
+  const remember = $('close-remember').checked;
+  closeRequest = null;
+  try {
+    await result(api.chooseClose({ id, action, remember }));
+    if (remember && action !== 'cancel') $('close-preference').value = action;
+  } catch {
+    message('无法完成关闭操作，请再试一次。');
+  } finally {
+    closeOptions.close();
+  }
+}
+closeOptions.querySelector('form').addEventListener('submit', event => {
+  event.preventDefault();
+  void chooseClose(event.submitter?.value || 'cancel');
+});
+closeOptions.addEventListener('cancel', event => {
+  event.preventDefault();
+  void chooseClose('cancel');
+});
 
 async function checkUpdate() {
   if (checkingUpdate) return;

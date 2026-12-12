@@ -1,6 +1,6 @@
-# 使用手册 · v0.3.4
+# 使用手册 · v0.3.5
 
-[返回首页](../README.md) · [下载本版](https://github.com/webhuage-debug/streambridge-desktop/releases/tag/v0.3.4) · [完整试跑单](TESTING.md) · [开发日志](../CHANGELOG.md)
+[返回首页](../README.md) · [下载本版](https://github.com/webhuage-debug/streambridge-desktop/releases/tag/v0.3.5) · [完整试跑单](TESTING.md) · [开发日志](../CHANGELOG.md)
 
 第一次试用可以只准备一台可管理的 Linux VPS。先让应用在服务器内部发送并接收测试画面，核对断开后是否继续运行。确认正常后再接入真实平台。
 
@@ -11,23 +11,23 @@
 **Windows x64**　打开下载目录的 PowerShell，执行以下命令。第一行计算结果应和第二行开头的 64 位摘要一致，忽略大小写。然后双击 EXE 选择安装目录。
 
 ```powershell
-Get-FileHash .\StreamBridge-0.3.4-win-x64.exe -Algorithm SHA256
-Get-Content .\StreamBridge-0.3.4-win-x64.exe.sha256
+Get-FileHash .\StreamBridge-0.3.5-win-x64.exe -Algorithm SHA256
+Get-Content .\StreamBridge-0.3.5-win-x64.exe.sha256
 ```
 
 **macOS**　在「关于本机」查看芯片。Apple 芯片用 arm64，Intel 用 x64。进入下载目录，按实际下载的文件选择其中一行。显示 `OK` 后打开 DMG，将应用拖入「应用程序」。
 
 ```sh
-shasum -a 256 -c StreamBridge-0.3.4-mac-arm64.dmg.sha256
-shasum -a 256 -c StreamBridge-0.3.4-mac-x64.dmg.sha256
+shasum -a 256 -c StreamBridge-0.3.5-mac-arm64.dmg.sha256
+shasum -a 256 -c StreamBridge-0.3.5-mac-x64.dmg.sha256
 ```
 
 **Linux x86-64**　在下载目录先核对摘要，通过后再执行。
 
 ```sh
-sha256sum --check StreamBridge-0.3.4-linux-x86_64.AppImage.sha256
-chmod +x StreamBridge-0.3.4-linux-x86_64.AppImage
-./StreamBridge-0.3.4-linux-x86_64.AppImage
+sha256sum --check StreamBridge-0.3.5-linux-x86_64.AppImage.sha256
+chmod +x StreamBridge-0.3.5-linux-x86_64.AppImage
+./StreamBridge-0.3.5-linux-x86_64.AppImage
 ```
 
 摘要不一致时停止安装，重新从指定版本下载。摘要用于校验文件完整性。Windows 无发行证书签名，macOS 仅临时签名、未公证。被系统策略阻止时请向设备管理员核实，保留系统保护设置。
@@ -71,6 +71,8 @@ SSH 端口通常为 `22`，用于登录 VPS。管理端口位于 VPS 内部，�
 ### 关闭窗口
 
 点击窗口的关闭按钮后，选择「后台运行」可以保留登录、SSH 连接和正在上传的素材。Windows 从系统托盘、macOS 从菜单栏恢复窗口，Linux 从任务栏恢复。选择「退出软件」会结束桌面程序和 SSH 连接。VPS 上已经启动的直播在两种情况下都继续运行。按 Esc 或点击「取消」可留在当前窗口。
+
+勾选「记住我的选择」后，再点一张操作卡片即可保存。可在「设置 → 桌面偏好 → 关闭窗口时」改回「每次询问」。上传或部署时，已记住的退出操作仍需要确认。
 
 ## 先在服务器内部试播
 
