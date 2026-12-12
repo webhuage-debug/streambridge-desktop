@@ -1,6 +1,6 @@
-# 使用手册 · v0.3.8
+# 使用手册 · v0.3.9
 
-[返回首页](../README.md) · [下载本版](https://github.com/webhuage-debug/streambridge-desktop/releases/tag/v0.3.8) · [完整试跑单](TESTING.md) · [开发日志](../CHANGELOG.md)
+[返回首页](../README.md) · [下载本版](https://github.com/webhuage-debug/streambridge-desktop/releases/tag/v0.3.9) · [完整试跑单](TESTING.md) · [开发日志](../CHANGELOG.md)
 
 第一次试用可以只准备一台可管理的 Linux VPS。先让应用在服务器内部发送并接收测试画面，核对断开后是否继续运行。确认正常后再接入真实平台。
 
@@ -11,23 +11,23 @@
 **Windows x64**　打开下载目录的 PowerShell，执行以下命令。第一行计算结果应和第二行开头的 64 位摘要一致，忽略大小写。然后双击 EXE 选择安装目录。
 
 ```powershell
-Get-FileHash .\StreamBridge-0.3.8-win-x64.exe -Algorithm SHA256
-Get-Content .\StreamBridge-0.3.8-win-x64.exe.sha256
+Get-FileHash .\StreamBridge-0.3.9-win-x64.exe -Algorithm SHA256
+Get-Content .\StreamBridge-0.3.9-win-x64.exe.sha256
 ```
 
 **macOS**　在「关于本机」查看芯片。Apple 芯片用 arm64，Intel 用 x64。进入下载目录，按实际下载的文件选择其中一行。显示 `OK` 后打开 DMG，将应用拖入「应用程序」。
 
 ```sh
-shasum -a 256 -c StreamBridge-0.3.8-mac-arm64.dmg.sha256
-shasum -a 256 -c StreamBridge-0.3.8-mac-x64.dmg.sha256
+shasum -a 256 -c StreamBridge-0.3.9-mac-arm64.dmg.sha256
+shasum -a 256 -c StreamBridge-0.3.9-mac-x64.dmg.sha256
 ```
 
 **Linux x86-64**　在下载目录先核对摘要，通过后再执行。
 
 ```sh
-sha256sum --check StreamBridge-0.3.8-linux-x86_64.AppImage.sha256
-chmod +x StreamBridge-0.3.8-linux-x86_64.AppImage
-./StreamBridge-0.3.8-linux-x86_64.AppImage
+sha256sum --check StreamBridge-0.3.9-linux-x86_64.AppImage.sha256
+chmod +x StreamBridge-0.3.9-linux-x86_64.AppImage
+./StreamBridge-0.3.9-linux-x86_64.AppImage
 ```
 
 摘要不一致时停止安装，重新从指定版本下载。摘要用于校验文件完整性。Windows 无发行证书签名，macOS 仅临时签名、未公证。被系统策略阻止时请向设备管理员核实，保留系统保护设置。
@@ -87,7 +87,7 @@ SSH 端口通常为 `22`，用于登录 VPS。管理端口位于 VPS 内部，�
 
 以同一段视频发到两个账号为例。先在各平台准备获准直播的测试场次，核对可见范围，再操作客户端。
 
-1. **素材上传**。点「选择视频 → 开始上传」。输入为非空、最大 16 GiB 的 H.264 MP4，可带 AAC 或无声。服务器还需预留 512 MiB。开始时先计算摘要，上传期间可切换分区，请保持客户端和 SSH 连接。等待素材出现在服务器素材库，重连后可复用。
+1. **素材上传**。点「选择视频 → 开始上传」。可选择 MP4、MOV、MKV、WebM、AVI、FLV、TS 等文件，最大 16 GiB。VPS 核对传输摘要后直接入库或按需转码。转码输出为 H.264 MP4，音轨为 AAC 或无声，最长边为 1920 像素。VPS 需为原始上传及转码结果留出空间，并另外预留 512 MiB。看到「已入库」后即可创建任务。
 2. **推流目标**。为两个账号分别建目标，可命名为「主频道」和「活动频道」。地址栏填写平台给出的 `rtmps://主机/应用名` 或 RTMP 地址，密钥填入单独一栏。地址栏不含用户信息、查询串或片段。已占用的目标须先停止相关任务才能修改，更新时重新填写地址与密钥。
 3. **直播任务**。输入名称、选择视频和「播放一次」或「循环播放」，勾选两个目标后点「创建任务」。选择循环时可勾选异常后从头恢复。单任务允许 1 至 4 个目标，同一目标不能被两个运行中的任务占用。
 4. **开始发送**。核对确认框中的账号与恢复方式后启动。每个目标独立发送。上传带宽需求随目标增加，例如 4 Mbps 的文件发两路，媒体数据合计约 8 Mbps，另需预留协议和波动余量。请在各平台逐一检查音画、延迟和实际公开状态。
@@ -118,7 +118,8 @@ SSH 端口通常为 `22`，用于登录 VPS。管理端口位于 VPS 内部，�
 | SSH 已连接，登录时后台超时 | 在新版登录页点「检测连接」。如果 VPS 本机也未返回健康状态，检查服务是否运行和端口是否与部署时一致。如果 VPS 本机已响应，检查 SSH 转发 |
 | 后台拒绝登录 | 确认填写的是部署时为 sbadmin 设置的密码。启用了二步验证才填写验证码。出现尝试次数限制时请等 5 分钟 |
 | 提示端口占用、实例归属异常或数据库缺失 | 核对端口和现有实例，保留原目录。若为既有服务，使用对应的连接入口 |
-| 上传后看不到素材 | 查看上传区域的入库结果。检测到 H.265 或 AV1 时先重新导出 H.264 版本，音轨选 AAC 或无声。传输中断后，重新连接，检查素材库再决定是否重传 |
+| 旧后台提示升级 | 在「仪表盘 → 部署 / 检查 VPS」使用原服务器、管理端口及 root 检查，再点击「确认升级管理服务」。完成后重新登录并选择原片 |
+| 上传后看不到素材 | 查看上传区域的处理结果。转码期间可切换分区。连接中断后重新连接，查看素材库再决定是否重传 |
 | 看不到双路试播或恢复选项 | 检查是否误选原版入口。原版只支持单目标和当前会话素材 |
 | 任务已变化或目标已占用 | 刷新列表，核对相关任务和停止状态，再决定是否启动 |
 | 应用离线，仍有直播在运行 | 在原实例重连并手动停止，必要时同时在平台端结束直播 |

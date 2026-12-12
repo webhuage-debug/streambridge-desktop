@@ -75,7 +75,58 @@ def probe_health(port):
     return {
         "compatible": result.get("service") == "streambridge" and result.get("version") == VERSION,
         "online": result.get("online") is True,
+        **({"mediaImport": True} if result.get("mediaImport") is True else {}),
     }
+
+
+def atomic_write(file, content, mode=0o600):
+    pending = file.with_name(file.name + ".new")
+    pending.unlink(missing_ok=True)
+    with pending.open("xb") as output:
+        output.write(content)
+        output.flush()
+        os.fsync(output.fileno())
+    pending.chmod(mode)
+    pending.replace(file)
+
+
+def upgrade_controller(root, mark, desired, digest, api, port, running):
+    manifest = root / "manifest"
+    controller = root / "controller.py"
+    backup = root / "controller.py.backup"
+    previous = mark["hashes"]["controller.py"]
+    if not mark.get("pendingController"):
+        atomic_write(backup, controller.read_bytes())
+        atomic_write(manifest, json.dumps({**mark,"pendingController":digest}).encode())
+    require(hashlib.sha256(backup.read_bytes()).hexdigest()==previous, "原管理服务备份校验失败。")
+    try:
+        if running:
+            run("docker","stop","-t","30",api,timeout=45)
+        atomic_write(controller, desired, 0o644)
+        if running is not None:
+            run("docker","start",api)
+            for _ in range(25):
+                try:
+                    if probe_health(port).get("mediaImport"):
+                        break
+                except (OSError, ValueError):
+                    pass
+                time.sleep(1)
+            else:
+                raise ValueError("新版管理服务健康检查未通过。")
+        updated = {**mark, "hashes":{**mark["hashes"],"controller.py":digest}}
+        updated.pop("pendingController", None)
+        atomic_write(manifest, json.dumps(updated).encode())
+    except Exception:
+        if running is not None:
+            run("docker","stop","-t","15",api,check=False)
+        atomic_write(controller, backup.read_bytes(), 0o644)
+        mark.pop("pendingController", None)
+        atomic_write(manifest, json.dumps(mark).encode())
+        if running:
+            run("docker","start",api)
+        raise ValueError("管理服务升级未完成，已恢复原服务文件。请重新检查。") from None
+    backup.unlink(missing_ok=True)
 
 
 def main(p):
@@ -98,6 +149,9 @@ def main(p):
                 "安装 Docker 仅支持 Debian 12、13 与 Ubuntu 24.04。")
     name = "sb-desktop-" + str(port)
     root = Path("/opt") / name
+    if p["action"] == "install":
+        guard = open("/run/lock/streambridge-desktop.lock","a")
+        fcntl.flock(guard, fcntl.LOCK_EX|fcntl.LOCK_NB)
     require(not root.is_symlink(), "实例目录为符号链接，停止部署。")
     existing = root.exists()
     free = shutil.disk_usage("/opt").free // 1048576
@@ -105,6 +159,7 @@ def main(p):
                       if s.startswith("MemAvailable:"))) // 1024
     require(existing or (free>=2048 and memory>=640), "需要 2 GiB 可用磁盘与 640 MiB 可用内存。")
     instance = None
+    needs_upgrade = False
     if existing:
         require(root.stat().st_uid==0 and root.stat().st_mode & 0o777 == 0o700 and (root/"manifest").is_file(),
                 "同名目录归属不明，保留原数据。")
@@ -112,8 +167,15 @@ def main(p):
         instance = mark["instance"]
         require(mark["image"]==IMAGE and mark["version"]==VERSION and mark["port"]==port,
                 "已有其他版本，不会自动升级。")
-        require(all(hashlib.sha256((root/f).read_bytes()).hexdigest()==mark["hashes"][f] for f in FILES),
-                "服务文件校验失败。")
+        for file in FILES:
+            accepted = [mark["hashes"][file]]
+            if file == "controller.py" and mark.get("pendingController"):
+                accepted.append(mark["pendingController"])
+            require(hashlib.sha256((root/file).read_bytes()).hexdigest() in accepted, "服务文件校验失败。")
+        desired_digest = p.get("controllerDigest")
+        require(not mark.get("pendingController") or mark["pendingController"]==desired_digest,
+                "检测到未完成的升级，请用同一桌面版本重试。")
+        needs_upgrade = bool(desired_digest and (mark.get("pendingController") or desired_digest != mark["hashes"]["controller.py"]))
         require((root/"data/state.db").is_file() or not (root/"initialized").exists(), "数据库缺失，不会重新初始化。")
     else:
         with socket.socket() as test:
@@ -123,7 +185,7 @@ def main(p):
                 raise ValueError("端口已占用，请换一个端口或直接登录已有后台。")
     plan = dict(port=port,existing=existing,instance=instance,install=not bool(docker),version=VERSION,
                 system=distro+" "+suite,free=free,memory=memory,cpus=os.cpu_count(),path=str(root),image=IMAGE,
-                initialized=(root/"initialized").is_file())
+                initialized=(root/"initialized").is_file(), upgrade=needs_upgrade)
     if docker:
         stage = "读取 Docker 服务版本"
         engine = run("docker","version","--format","{{.Server.Version}}")
@@ -133,8 +195,6 @@ def main(p):
         return plan
     require(p["action"]=="install" and instance==p.get("instance") and p.get("install")==plan["install"],
             "环境已变化，请重新检查。")
-    guard = open("/run/lock/streambridge-desktop.lock","a")
-    fcntl.flock(guard, fcntl.LOCK_EX|fcntl.LOCK_NB)
     password = p.get("password","")
     require(plan["initialized"] or 12<=len(password)<=256,"请设置 12 至 256 个字符的后台密码。")
     if not docker:
@@ -155,6 +215,15 @@ def main(p):
                     and config["Config"]["Image"]==IMAGE,"同名容器归属不符，已停止。")
             containers[tag] = config["State"]["Running"]
     stage = "创建独立服务目录"
+    if needs_upgrade:
+        stage = "升级管理服务"
+        desired = p["files"]["controller.py"].encode()
+        require(hashlib.sha256(desired).hexdigest()==desired_digest and p.get("upgrade") is True,
+                "请重新检查并确认管理服务升级。")
+        api = name + "-api"
+        upgrade_controller(root, mark, desired, desired_digest, api, port, containers.get(api))
+        if api in containers:
+            containers[api] = True
     if not existing:
         instance = secrets.token_hex(16)
         staging = root.with_name(name+"-"+instance)

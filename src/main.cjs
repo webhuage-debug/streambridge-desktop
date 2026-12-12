@@ -223,18 +223,26 @@ function registerHandlers() {
   });
   handler('pick-video', () => withBackend(async backend => {
     if (!backend.authorized) return { kind: 'login-required' };
+    const mediaImport = backend.token && backend.mediaImport === true;
+    const filters = [{ name: '视频', extensions: mediaImport ? [...extensions, 'mpg','mpeg','wmv','asf','mts','m2ts','3gp','ogv'] : extensions }];
+    if (mediaImport) filters.push({ name: '所有文件', extensions: ['*'] });
     const choice = await dialog.showOpenDialog(window, {
-      title: '选择上传的视频', properties: ['openFile'], filters: [{ name: '视频', extensions }]
+      title: '选择上传的视频', properties: ['openFile'], filters
     });
     if (choice.canceled) return null;
     const file = choice.filePaths[0];
     const stat = await fs.stat(file);
-    if (!stat.isFile() || !stat.size || !extensions.includes(path.extname(file).slice(1).toLowerCase())) {
+    if (!stat.isFile() || !stat.size || (!mediaImport && !extensions.includes(path.extname(file).slice(1).toLowerCase()))) {
       throw new Error('请选择有效的视频文件。');
     }
     const name = path.basename(file);
-    const issue = backend.token ? await checkMediaCodec(file, stat.size) : '';
-    backend.selected = issue ? null : { name, path: file, size: stat.size };
+    const oldBackend = '当前 VPS 后台仍使用旧版。到仪表盘用「部署 / 检查 VPS」升级管理服务，即可上传这类视频。';
+    let issue = '';
+    if (backend.token && !mediaImport) {
+      const ext = path.extname(file).slice(1).toLowerCase();
+      if (!['mp4','mov','m4v'].includes(ext) || await checkMediaCodec(file, stat.size)) issue = oldBackend;
+    }
+    backend.selected = issue ? null : { name, path: file, size: stat.size, mediaImport };
     return { name, size: stat.size, issue };
   }));
   handler('upload', async () => {
@@ -243,14 +251,17 @@ function registerHandlers() {
     if (!backend?.selected || !backend.authorized) throw new Error('登录后台并选择视频后再上传。');
     if (backend.uploading) throw new Error('已有视频正在上传。');
     backend.uploading = true;
+    backend.processingUpload = false;
     try {
       const data = await backend.operate('upload', backend.selected, percent => {
+        if (percent === 'processing') backend.processingUpload = true;
         if (backend === connection.backend && !window.isDestroyed()) window.webContents.send('streambridge:progress', percent);
       });
       backend.selected = null;
       return backend === connection.backend ? data : {kind:'disconnected'};
     } finally {
       backend.uploading = false;
+      backend.processingUpload = false;
     }
   });
   handler('deployment', input => withBackend(async backend => {
@@ -362,7 +373,8 @@ app.whenReady().then(async () => {
     getPreference: () => closePreference,
     savePreference: saveClosePreference,
     currentWork: () => [
-      connection?.backend?.uploading ? '素材正在上传。退出软件会中断本次上传。' : '',
+      connection?.backend?.processingUpload ? 'VPS 正在转码。退出后可重新登录检查素材库。' :
+        connection?.backend?.uploading ? '素材正在上传。退出软件会中断本次上传。' : '',
       installingVps ? 'VPS 正在部署。退出后请重新检查部署状态。' : '',
       updateDownload ? '安装包正在下载。退出软件会中断下载。' : '',
     ].filter(Boolean).join('\n'),

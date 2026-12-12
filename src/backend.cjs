@@ -67,6 +67,7 @@ function requestThroughSsh(client, port, path, form, cookie, token) {
             headers['Content-Type'] = 'application/octet-stream';
             headers['X-SHA256'] = upload.digest;
             headers['X-Filename'] = upload.filename;
+            if (upload.mediaImport) headers['X-Media-Import'] = '1';
           }
           headers['Content-Length'] = upload.length;
         } else if (body !== null) {

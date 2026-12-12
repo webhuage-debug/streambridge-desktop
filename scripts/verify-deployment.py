@@ -1,5 +1,6 @@
 """Runs only on an ephemeral GitHub-hosted Linux runner with Docker."""
 import json
+import hashlib
 import os
 import secrets
 import subprocess
@@ -16,6 +17,8 @@ root = Path(__file__).resolve().parents[1] / "src/server"
 port = 17301
 password = secrets.token_hex(20)
 files = {name:(root/name).read_text() for name in ("controller.py","store.py","worker.py")}
+legacy_files = {**files, "controller.py": files["controller.py"].replace(", mediaImport=True", "")}
+controller_digest = hashlib.sha256(files["controller.py"].encode()).hexdigest()
 
 
 def deploy(**params):
@@ -29,7 +32,7 @@ def deploy(**params):
 plan = deploy(action="check")
 assert not plan["install"] and not plan["existing"]
 assert not deploy(action="diagnose")["reachable"]
-assert deploy(action="install",install=False,files=files,password=password)["ready"]
+assert deploy(action="install",install=False,files=legacy_files,password=password)["ready"]
 assert deploy(action="diagnose") == {"reachable": True, "compatible": True, "online": True}
 plan = deploy(action="check")
 assert plan["existing"] and plan["initialized"]
@@ -62,10 +65,51 @@ login()
 request("rehearse")
 request("control",id="1",revision="0",command="start")
 first = wait("running")
-subprocess.run(["docker","restart","sb-desktop-17301-api"],check=True)
-time.sleep(4)
+plan = deploy(action="check", controllerDigest=controller_digest)
+assert plan["upgrade"]
+assert deploy(action="install", install=False, instance=plan["instance"], upgrade=True,
+              controllerDigest=controller_digest, files=files)["ready"]
+assert not deploy(action="check", controllerDigest=controller_digest)["upgrade"]
+assert deploy(action="diagnose")["mediaImport"]
 login()
 assert first==wait("running")
 request("control",id="1",revision="1",command="stop")
 wait("stopped")
-print("PASS two local RTMP receivers across controller restart and manual stop",flush=True)
+print("PASS management upgrade keeps the account, media and both active output run IDs",flush=True)
+
+
+def sample(codec, format):
+    width = {"libvpx": 160, "libx265": 192, "mpeg4": 224, "libx264": 256}[codec]
+    return subprocess.check_output(["docker", "exec", "sb-desktop-17301-api", "ffmpeg", "-v", "error",
+                                    "-f", "lavfi", "-i", f"testsrc2=size={width}x96:rate=10", "-t", "1",
+                                    "-an", "-c:v", codec, "-threads", "1", "-f", format, "pipe:1"])
+
+
+def upload(data, name):
+    digest = hashlib.sha256(data).hexdigest()
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/media",data=data,headers={**headers,
+            "X-SHA256":digest,"X-Filename":name,"X-Media-Import":"1","Content-Type":"application/octet-stream"})
+    with urllib.request.urlopen(req,timeout=40) as response:
+        return json.load(response), digest
+
+
+def imported(result):
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/media/import/"+result["importId"],headers=headers)
+    for _ in range(45):
+        with urllib.request.urlopen(req,timeout=5) as response:
+            status = json.load(response)
+        if not status.get("processing"):
+            return status
+        time.sleep(.5)
+    raise AssertionError("Timed out waiting for conversion")
+
+
+for codec, format, extension in [("libvpx", "webm", "webm"), ("libx265", "matroska", "mkv"), ("mpeg4", "avi", "avi")]:
+    result, digest = upload(sample(codec, format), "source."+extension)
+    result = imported(result)
+    assert result["sourceDigest"] == digest and result["digest"] != digest
+    assets = request("snapshot")["workspace"]["assets"]
+    assert any(a["name"] == "source."+extension for a in assets), assets
+result, digest = upload(sample("libx264", "matroska", "mkv"), "source-h264.mkv")
+assert imported(result)["sourceDigest"] == digest
+print("PASS imports of WebM/VP8, MKV/HEVC, AVI/MPEG-4 and MKV/H.264",flush=True)

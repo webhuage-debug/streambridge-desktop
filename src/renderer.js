@@ -84,7 +84,9 @@ function render() {
   $('multi-target').hidden = $('resume').hidden = !managed();
   $('task-form').elements.recover.disabled = !managed() || $('task-form').elements.loop.value !== 'on';
   $('library').textContent = managed() ? '服务器素材库' : '本次连接上传的素材';
-  $('formats').textContent = managed() ? 'MP4 · H.264 视频 · AAC 音频或无声 · 最多 16 GiB' : '支持 MP4、MOV、MKV、FLV、AVI、TS、WebM 和 M4V';
+  $('formats').textContent = !managed() ? '支持 MP4、MOV、MKV、FLV、AVI、TS、WebM 和 M4V' :
+    lastSnapshot?.mediaImport ? 'MP4、MOV、MKV、WebM、AVI 等 · VPS 按需转码 · 最多 16 GiB' :
+      '当前后台使用 H.264 MP4 · 升级 VPS 管理服务后可导入更多格式';
   $('rehearse').disabled = busy || !managedReady;
   for (const id of ['deploy-now','inspect','skip-plan']) $(id).disabled = busy;
   for (const item of document.querySelectorAll('[data-mode], #account-form button')) item.disabled = busy;
@@ -531,6 +533,12 @@ $('pick-video').onclick = () => run(() => operate(api.pickVideo(), file => {
 }));
 api.onProgress(percent => {
   if (!uploading) return;
+  if (percent === 'processing') {
+    $('progress').removeAttribute('value');
+    $('progress').setAttribute('aria-label', '服务器转码中');
+    uploadStatus('active', '传输完成，VPS 正在转换视频，完成后会自动入库…');
+    return;
+  }
   $('progress').value = percent;
   uploadStatus('active', percent === 100 ? '传输完成，正在等待服务器校验入库…' : '已传输 ' + percent + '%');
 });
@@ -542,6 +550,7 @@ $('upload-video').onclick = async () => {
   message();
   uploadStatus('active', '正在准备视频并计算校验值…');
   $('progress').hidden = false;
+  $('progress').setAttribute('aria-label', '上传进度');
   $('progress').value = 0;
   try {
     const item = await result(api.upload());
@@ -795,7 +804,8 @@ async function inspect() {
       connectionForm.elements.host.value + ' · ' + info.system + ' · ' + info.cpus + ' 核',
       '可用内存 ' + info.memory + ' MiB · 可用磁盘 ' + (info.free/1024).toFixed(1) + ' GiB',
       info.install ? '需从官方软件源安装 Docker Engine、Compose 及相关组件。' : '复用 Docker ' + info.engine,
-      (info.existing ? '检查并启动已有实例，保留账号和数据。' : '新建独立后台与推流服务。') + '目录 ' + info.path,
+      (info.upgrade ? '更新管理服务以支持更多视频格式，随后需重新登录。' :
+        info.existing ? '检查并启动已有实例，保留账号和数据。' : '新建独立后台与推流服务。') + '目录 ' + info.path,
       '管理端口 127.0.0.1:' + info.port + ' · 容器随 Docker 启动 · 已授权的任务可能恢复',
       '镜像 ' + info.image
     ];
@@ -806,7 +816,7 @@ async function inspect() {
     $('install-form').elements.docker.required = info.install;
     $('install-form').hidden = false;
     $('skip-plan').hidden = !info.initialized;
-    $('deploy-now').textContent = info.existing ? '确认检查并启动' : '确认部署';
+    $('deploy-now').textContent = info.upgrade ? '确认升级管理服务' : info.existing ? '确认检查并启动' : '确认部署';
   } catch (error) {
     $('plan-status').textContent = '检测未通过，可重新检查或返回连接页面。';
     throw error;

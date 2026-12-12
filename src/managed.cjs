@@ -4,6 +4,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { createHash } = require('node:crypto');
 const { Readable } = require('node:stream');
+const { setTimeout: delay } = require('node:timers/promises');
 
 function bundle(file) {
   return fs.readFileSync(path.join(__dirname, 'server', file),'utf8').replaceAll('\r\n','\n');
@@ -13,6 +14,7 @@ async function deployment(backend, input) {
   const diagnostic = input.action === 'diagnose';
   if (backend.authorized && !diagnostic) throw new Error('请重新连接 SSH 后再部署。');
   const payload = { action: diagnostic ? 'diagnose' : 'check', port: backend.port };
+  if (!diagnostic) payload.controllerDigest = createHash('sha256').update(bundle('controller.py')).digest('hex');
   if (input?.action === 'install') {
     const plan = backend.plan;
     if (!plan || input.confirm !== true || (plan.install && !input.allowDocker)) throw new Error('请先检查并确认部署计划。');
@@ -21,7 +23,7 @@ async function deployment(backend, input) {
       throw new Error('后台密码需为 12 至 256 个字符。');
     }
     const files = Object.fromEntries(['store.py','controller.py','worker.py'].map(k => [k,bundle(k)]));
-    Object.assign(payload, { action: 'install', password, files, instance: plan.instance, install: plan.install });
+    Object.assign(payload, { action: 'install', password, files, instance: plan.instance, install: plan.install, upgrade: plan.upgrade });
   }
   if (!diagnostic) backend.plan = null;
   // Only the packaged, static installer is executable. The password travels on stdin.
@@ -82,7 +84,7 @@ async function media(file, progress) {
     }
     if (sent !== file.size) throw new Error('文件大小发生变化。');
   }
-  return { stream:Readable.from(chunks()), length:file.size, digest, filename:encodeURIComponent(file.name) };
+  return { stream:Readable.from(chunks()), length:file.size, digest, filename:encodeURIComponent(file.name), mediaImport:file.mediaImport };
 }
 
 function decode(response) {
@@ -115,7 +117,16 @@ async function managedAction(backend, action, input, progress) {
     route = action;
     body = input || {};
   } else throw new Error('未知操作。');
-  const data = decode(await backend.request('/v1/' + route, body));
+  let data = decode(await backend.request('/v1/' + route, body));
+  if (action === 'upload' && data.importId && body.mediaImport) {
+    if (!/^[a-f0-9]{32}$/.test(data.importId)) throw new Error('服务器返回的转码编号无效。');
+    const route = '/v1/media/import/' + data.importId;
+    progress('processing');
+    do {
+      await delay(3000, undefined, { ref: false });
+      data = decode(await backend.request(route));
+    } while (data.processing === true);
+  }
   if (data.kind === 'login-required') {
     backend.authorized = false;
     return data;
@@ -127,7 +138,7 @@ async function managedAction(backend, action, input, progress) {
     return { kind:'login-required' };
   }
   if (action === 'upload') {
-    if (data.digest !== body.digest) throw new Error('上传后摘要校验失败。');
+    if ((data.sourceDigest ?? data.digest) !== body.digest) throw new Error('上传后摘要校验失败。');
     return { kind:'uploaded', id:data.id, name:data.name };
   }
   return { kind:'ok' };
@@ -144,9 +155,10 @@ async function managedSnapshot(backend, filter = {}) {
     return data;
   }
   if (backend.instance !== data.instance) throw new Error('后台实例已变化，请重新连接。');
-  const {workspace, events, more, resources, twoFactor} = data;
+  const {workspace, events, more, resources, twoFactor, mediaImport} = data;
+  backend.mediaImport = mediaImport === true;
   backend.workspace = workspace;
-  return {kind:'snapshot', workspace, resources, events, more, twoFactor, syncedAt:new Date().toISOString()};
+  return {kind:'snapshot', workspace, resources, events, more, twoFactor, mediaImport:backend.mediaImport, syncedAt:new Date().toISOString()};
 }
 
 module.exports = { deployment, managedAction, managedSnapshot, decode };
