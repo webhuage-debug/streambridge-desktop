@@ -1,6 +1,6 @@
-# 使用手册 · v0.3.3
+# 使用手册 · v0.3.4
 
-[返回首页](../README.md) · [下载本版](https://github.com/webhuage-debug/streambridge-desktop/releases/tag/v0.3.3) · [完整试跑单](TESTING.md) · [开发日志](../CHANGELOG.md)
+[返回首页](../README.md) · [下载本版](https://github.com/webhuage-debug/streambridge-desktop/releases/tag/v0.3.4) · [完整试跑单](TESTING.md) · [开发日志](../CHANGELOG.md)
 
 第一次试用可以只准备一台可管理的 Linux VPS。先让应用在服务器内部发送并接收测试画面，核对断开后是否继续运行。确认正常后再接入真实平台。
 
@@ -11,23 +11,23 @@
 **Windows x64**　打开下载目录的 PowerShell，执行以下命令。第一行计算结果应和第二行开头的 64 位摘要一致，忽略大小写。然后双击 EXE 选择安装目录。
 
 ```powershell
-Get-FileHash .\StreamBridge-0.3.3-win-x64.exe -Algorithm SHA256
-Get-Content .\StreamBridge-0.3.3-win-x64.exe.sha256
+Get-FileHash .\StreamBridge-0.3.4-win-x64.exe -Algorithm SHA256
+Get-Content .\StreamBridge-0.3.4-win-x64.exe.sha256
 ```
 
 **macOS**　在「关于本机」查看芯片。Apple 芯片用 arm64，Intel 用 x64。进入下载目录，按实际下载的文件选择其中一行。显示 `OK` 后打开 DMG，将应用拖入「应用程序」。
 
 ```sh
-shasum -a 256 -c StreamBridge-0.3.3-mac-arm64.dmg.sha256
-shasum -a 256 -c StreamBridge-0.3.3-mac-x64.dmg.sha256
+shasum -a 256 -c StreamBridge-0.3.4-mac-arm64.dmg.sha256
+shasum -a 256 -c StreamBridge-0.3.4-mac-x64.dmg.sha256
 ```
 
 **Linux x86-64**　在下载目录先核对摘要，通过后再执行。
 
 ```sh
-sha256sum --check StreamBridge-0.3.3-linux-x86_64.AppImage.sha256
-chmod +x StreamBridge-0.3.3-linux-x86_64.AppImage
-./StreamBridge-0.3.3-linux-x86_64.AppImage
+sha256sum --check StreamBridge-0.3.4-linux-x86_64.AppImage.sha256
+chmod +x StreamBridge-0.3.4-linux-x86_64.AppImage
+./StreamBridge-0.3.4-linux-x86_64.AppImage
 ```
 
 摘要不一致时停止安装，重新从指定版本下载。摘要用于校验文件完整性。Windows 无发行证书签名，macOS 仅临时签名、未公证。被系统策略阻止时请向设备管理员核实，保留系统保护设置。
@@ -68,11 +68,15 @@ SSH 端口通常为 `22`，用于登录 VPS。管理端口位于 VPS 内部，�
 
 后台重启、账号安全设置改变或会话过期后，按提示重新登录。可在「设置 → 记住登录」清除记录。手动断开 SSH 会结束当前连接，保存的记录用于下次启动。
 
+### 关闭窗口
+
+点击窗口的关闭按钮后，选择「后台运行」可以保留登录、SSH 连接和正在上传的素材。Windows 从系统托盘、macOS 从菜单栏恢复窗口，Linux 从任务栏恢复。选择「退出软件」会结束桌面程序和 SSH 连接。VPS 上已经启动的直播在两种情况下都继续运行。按 Esc 或点击「取消」可留在当前窗口。
+
 ## 先在服务器内部试播
 
 1. 在仪表盘点「准备双路试播」。服务生成 5 秒无声测试图、隔离接收端 A 和 B，以及循环任务「双路试播」。重复点击会复用已有试播任务。
 2. 到「直播任务」找到该任务，点「启动推流」，检查目标仅有两个隔离接收端并确认。等待同步，或点「同步数据」。
-3. 两路都应进入「发送中」并显示「已确认收流」。分别记下运行编号和进度，退出应用，稍后用「连接新版服务」登录。编号应各自不变，进度应继续增长。
+3. 两路都应进入「发送中」并显示「已确认收流」。分别记下运行编号和进度，在关闭窗口时选择「退出软件」。稍后打开软件并重新连接。编号应各自保持一致，进度应继续增长。
 4. 点「停止推流」并确认。检查两路都已停止。继续用这两个接收端测试自有素材前，确保它们已释放。
 
 ## 用自己的视频给不同账号推流

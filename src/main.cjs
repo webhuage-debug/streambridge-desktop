@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, dialog, ipcMain, safeStorage, session, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, safeStorage, session, shell, Tray } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -9,12 +9,14 @@ const { extensions } = require('./workspace.cjs');
 const { deployment } = require('./managed.cjs');
 const { checkLatest, releasePage } = require('./updates.cjs');
 const { SavedLogin } = require('./saved-login.cjs');
+const { installCloseActions } = require('./window-close.cjs');
 
 const page = path.join(__dirname, 'index.html');
 let window;
 let connection;
 let keyPath = null;
 let panelBusy = false;
+let installingVps = false;
 
 function handler(name, fn) {
   ipcMain.handle('streambridge:' + name, async (event, payload) => {
@@ -154,7 +156,11 @@ function registerHandlers() {
       backend.uploading = false;
     }
   });
-  handler('deployment', input => withBackend(backend => deployment(backend, input)));
+  handler('deployment', input => withBackend(async backend => {
+    installingVps = input?.action === 'install';
+    try { return await deployment(backend, input); }
+    finally { installingVps = false; }
+  }));
   handler('health', () => withBackend(async backend => {
     try {
       return await backend.checkManagedHealth({ retry: false });
@@ -243,16 +249,36 @@ app.whenReady().then(async () => {
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true, sandbox: true, nodeIntegration: false,
-      session: rendererSession
+      session: rendererSession,
+      backgroundThrottling: false
     }
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', event => event.preventDefault());
   window.webContents.on('will-attach-webview', event => event.preventDefault());
-  app.on('second-instance', () => {
-    if (!window || window.isDestroyed()) return;
-    if (window.isMinimized()) window.restore();
-    window.focus();
+  installCloseActions({
+    app, window, dialog, platform: process.platform,
+    currentWork: () => [
+      connection?.backend?.uploading ? '素材正在上传。退出软件会中断本次上传。' : '',
+      installingVps ? 'VPS 正在部署。退出后请重新检查部署状态。' : '',
+    ].filter(Boolean).join('\n'),
+    makeTray(show, quit) {
+      const icon = nativeImage.createFromPath(path.join(__dirname, 'assets', 'tray.png'));
+      if (icon.isEmpty()) throw new Error('Tray icon is unavailable');
+      const tray = new Tray(icon.resize({ width: 16, height: 16 }));
+      try {
+        tray.setToolTip('StreamBridge Desktop');
+        tray.setContextMenu(Menu.buildFromTemplate([
+          { label: '显示主窗口', click: show },
+          { label: '退出软件…', click: quit }
+        ]));
+        tray.on('double-click', show);
+        return tray;
+      } catch (error) {
+        tray.destroy();
+        throw error;
+      }
+    }
   });
   connection = new Connection(path.join(data, 'trusted-hosts.json'), () => {
     if (!window?.isDestroyed()) window?.webContents.send('streambridge:closed');
