@@ -2,18 +2,18 @@
 
 在 Windows、macOS 或 Linux 上管理自己的直播服务器。桌面端内置 SSH，负责部署、上传视频、选择平台账号和查看进度。VPS 负责读取素材并持续推流。**上传完成、任务启动后，可以退出桌面端。要结束直播，请在「直播任务」里手动停止。**
 
-[下载 v0.3.10 试用版](https://github.com/webhuage-debug/streambridge-desktop/releases/tag/v0.3.10) · [使用手册](docs/USER_GUIDE.md) · [完整开发日志](CHANGELOG.md) · [开发说明](docs/DEVELOPMENT.md) · [测试与验收](docs/TESTING.md) · [构建记录](https://github.com/webhuage-debug/streambridge-desktop/actions/workflows/desktop.yml)
+[Windows v0.3.10 发布](https://github.com/webhuage-debug/streambridge-desktop/releases/tag/v0.3.10) · [使用手册](docs/USER_GUIDE.md) · [完整开发日志](CHANGELOG.md) · [开发说明](docs/DEVELOPMENT.md) · [测试与验收](docs/TESTING.md) · [构建记录](https://github.com/webhuage-debug/streambridge-desktop/actions/workflows/desktop.yml)
 
 ## 下载安装
 
 使用有仓库访问权限的 GitHub 账号登录。根据**操作电脑**选择安装包，服务器单独使用 Linux x86-64。普通用户无需安装 Node.js、Git 或单独的 SSH 客户端。
 
-| 操作电脑 | v0.3.10 安装包 | 如何打开 |
+| 操作电脑 | 可下载版本 | 如何打开 |
 | --- | --- | --- |
-| Windows x64 | [下载 EXE](https://github.com/webhuage-debug/streambridge-desktop/releases/download/v0.3.10/StreamBridge-0.3.10-win-x64.exe) | 双击，按安装向导选择目录 |
-| macOS，Apple 芯片 | [下载 ARM64 DMG](https://github.com/webhuage-debug/streambridge-desktop/releases/download/v0.3.10/StreamBridge-0.3.10-mac-arm64.dmg) | 打开磁盘映像，将应用拖到「应用程序」 |
-| macOS，Intel 处理器 | [下载 Intel DMG](https://github.com/webhuage-debug/streambridge-desktop/releases/download/v0.3.10/StreamBridge-0.3.10-mac-x64.dmg) | 在「关于本机」确认处理器类型 |
-| Linux x86-64 | [下载 AppImage](https://github.com/webhuage-debug/streambridge-desktop/releases/download/v0.3.10/StreamBridge-0.3.10-linux-x86_64.AppImage) | 赋予文件执行权限后运行 |
+| Windows x64 | [v0.3.10 EXE](https://github.com/webhuage-debug/streambridge-desktop/releases/download/v0.3.10/StreamBridge-0.3.10-win-x64.exe) | 双击，按安装向导选择目录 |
+| macOS，Apple 芯片 | [v0.3.8 ARM64 DMG](https://github.com/webhuage-debug/streambridge-desktop/releases/download/v0.3.8/StreamBridge-0.3.8-mac-arm64.dmg) | 打开磁盘映像，将应用拖到「应用程序」 |
+| macOS，Intel 处理器 | [v0.3.8 Intel DMG](https://github.com/webhuage-debug/streambridge-desktop/releases/download/v0.3.8/StreamBridge-0.3.8-mac-x64.dmg) | 在「关于本机」确认处理器类型 |
+| Linux x86-64 | [v0.3.8 AppImage](https://github.com/webhuage-debug/streambridge-desktop/releases/download/v0.3.8/StreamBridge-0.3.8-linux-x86_64.AppImage) | 赋予文件执行权限后运行 |
 
 每个安装包都附有同名 `.sha256` 文件。[查看校验方法与签名说明](docs/USER_GUIDE.md#安装与校验)。Windows 版没有发行证书签名，macOS 版使用临时签名，未经 Apple 公证，系统可能阻止运行。
 
