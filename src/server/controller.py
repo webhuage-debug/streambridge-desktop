@@ -25,6 +25,8 @@ pending = {}
 failures = []
 auth_lock = threading.Lock()
 upload_lock = threading.Lock()
+originals_lock = threading.Lock()
+originals_ready = False
 imports = {}
 MEDIA_LIMIT = 16 * 1024**3
 DISK_RESERVE = 512 * 1024**2
@@ -33,6 +35,17 @@ MEDIA_FORMATS = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,flv,mpegts,mpeg,mpegv
 
 def bad(message, code=400):
     return jsonify(ok=False, message=message), code
+
+
+def ensure_originals():
+    global originals_ready
+    with originals_lock:
+        if not originals_ready:
+            with db(True) as c:
+                c.execute("""CREATE TABLE IF NOT EXISTS media_originals (
+                    digest TEXT PRIMARY KEY, size INTEGER NOT NULL, name TEXT NOT NULL,
+                    media INTEGER REFERENCES media(id))""")
+            originals_ready = True
 
 
 def field(key, limit=100):
@@ -71,7 +84,7 @@ def no_cache(response):
 @app.get("/health/live")
 def health():
     with db() as c:
-        return jsonify(service="streambridge", version=VERSION, online=healthy(c), mediaImport=True)
+        return jsonify(service="streambridge", version=VERSION, online=healthy(c), mediaImport=True, losslessMedia=True)
 
 
 def verify(account, password, code):
@@ -156,14 +169,18 @@ def history(c):
 
 @app.get("/v1/snapshot")
 def status():
+    ensure_originals()
     with db() as c:
         workspace = snapshot(c)
+        workspace["originals"] = [dict(digest=row["digest"], size=row["size"], name=row["name"],
+                                       assetId=str(row["media"]) if row["media"] is not None else None)
+                                  for row in c.execute("SELECT digest,size,name,media FROM media_originals ORDER BY rowid DESC")]
         user = c.execute("SELECT instance,totp IS NOT NULL FROM account").fetchone()
         events = history(c)
     resources = dict(cpu=psutil.cpu_percent(), memory=psutil.virtual_memory().percent,
                      disk=psutil.disk_usage(str(ROOT)).percent, swap=psutil.swap_memory().percent)
     return jsonify(ok=True, workspace=workspace, resources=resources, instance=user[0],
-                   twoFactor=bool(user[1]), events=events[:50], more=len(events)>50, mediaImport=True)
+                   twoFactor=bool(user[1]), events=events[:50], more=len(events)>50, mediaImport=True, losslessMedia=True)
 
 
 @app.post("/v1/target")
@@ -223,7 +240,8 @@ def operate():
 
 def register(c, file, digest, name):
     size = file.stat().st_size
-    os.replace(file, ROOT / digest)
+    if file != ROOT / digest:
+        os.replace(file, ROOT / digest)
     c.execute("INSERT OR IGNORE INTO media(name,digest,size) VALUES(?,?,?)", (name, digest, size))
     return c.execute("SELECT id FROM media WHERE digest=?", (digest,)).fetchone()[0]
 
@@ -292,8 +310,32 @@ def media_failure(upload_id, code, message, status=400, detail=None):
 def save_media(file, digest, name, source_digest, upload_id):
     with db(True) as c:
         ident = register(c, file, digest, name)
+        c.execute("UPDATE media_originals SET media=? WHERE digest=?", (ident, source_digest))
         audit(c, f"素材已校验并入库 · 上传 {upload_id}", "success")
-    return dict(ok=True, id=str(ident), name=name, digest=digest, sourceDigest=source_digest)
+    return dict(ok=True, id=str(ident), name=name, digest=digest, sourceDigest=source_digest, originalSaved=True)
+
+
+def media_digest(file):
+    checksum = hashlib.sha256()
+    with file.open("rb") as stream:
+        while chunk := stream.read(1024*1024):
+            checksum.update(chunk)
+    return checksum.hexdigest()
+
+
+def save_original(file, digest, size, name, upload_id):
+    saved = ROOT / digest
+    with db(True) as c:
+        os.replace(file, saved)
+        c.execute("INSERT OR IGNORE INTO media_originals(digest,size,name) VALUES(?,?,?)", (digest, size, name))
+        audit(c, f"原片已核对 SHA-256 并保留 · 上传 {upload_id}", "success")
+        existing = c.execute("""SELECT media.id,media.digest FROM media_originals
+                                JOIN media ON media.id=media_originals.media
+                                WHERE media_originals.digest=?""", (digest,)).fetchone()
+    if existing and (ROOT / existing["digest"]).is_file():
+        return saved, dict(ok=True, id=str(existing["id"]), name=name, digest=existing["digest"],
+                           sourceDigest=digest, originalSaved=True)
+    return saved, None
 
 
 def convert_media(ident, file, converted, name, source_digest, upload_id):
@@ -313,22 +355,18 @@ def convert_media(ident, file, converted, name, source_digest, upload_id):
         if converted.exists() and converted.stat().st_size >= budget:
             result = dict(ok=False, uploadFailure="MEDIA_SPACE", message="转码结果超过文件大小或可用磁盘空间上限。")
         elif task.returncode == 0 and stream_copy_ready(converted):
-            checksum = hashlib.sha256()
-            with converted.open("rb") as output:
-                while chunk := output.read(1024*1024):
-                    checksum.update(chunk)
-            result = save_media(converted, checksum.hexdigest(), name, source_digest, upload_id)
+            result = save_media(converted, media_digest(converted), name, source_digest, upload_id)
     except subprocess.TimeoutExpired:
         result = dict(ok=False, uploadFailure="MEDIA_TIMEOUT", message="VPS 转码超过两小时。可先将素材分段后再上传。")
     except (OSError, sqlite3.Error):
         result = dict(ok=False, uploadFailure="MEDIA_SAVE", message="无法保存转码结果，请检查 VPS 可用磁盘和素材库。")
     finally:
         try:
-            file.unlink(missing_ok=True)
             converted.unlink(missing_ok=True)
         finally:
             try:
                 if not result["ok"]:
+                    result.update(sourceDigest=source_digest, originalSaved=True)
                     media_event(upload_id, "转码失败 · " + result["message"], "error")
             finally:
                 imports[ident] = (time.monotonic(), result)
@@ -349,6 +387,7 @@ def media_import(ident):
 
 
 @app.post("/v1/media")
+@app.post("/v1/media/lossless")
 def media():
     supplied_id = request.headers.get("X-Upload-ID", "")
     upload_id = supplied_id if re.fullmatch(r"[a-f0-9]{32}", supplied_id) else secrets.token_hex(16)
@@ -362,25 +401,32 @@ def media():
     file = ROOT / "incoming.part"
     converted = ROOT / "converted.part"
     handed_off = False
+    original_saved = False
     received = 0
     try:
+        ensure_originals()
         media_event(upload_id, f"开始接收 · 预计 {size} 字节", "info")
         converted.unlink(missing_ok=True)
-        checksum = hashlib.sha256()
         with file.open("wb") as output:
             while chunk := request.stream.read(1024*1024):
                 output.write(chunk)
-                checksum.update(chunk)
                 received += len(chunk)
-        digest = checksum.hexdigest()
+            output.flush()
+            os.fsync(output.fileno())
+        digest = media_digest(file)
         if received != size or digest != request.headers.get("X-SHA256"):
             return media_failure(upload_id, "UPLOAD_DIGEST", "文件大小或 SHA-256 不一致，请重新上传。",
                                  detail=f"校验失败 · 已接收 {received} / {size} 字节")
         name = unquote(request.headers.get("X-Filename", "video.mp4"))[:160]
-        if stream_copy_ready(file):
-            return jsonify(save_media(file, digest, name, digest, upload_id))
-        if request.headers.get("X-Media-Import") != "1":
+        accepts_conversion = request.path == "/v1/media/lossless" or request.headers.get("X-Media-Import") == "1"
+        if not accepts_conversion and not stream_copy_ready(file):
             return media_failure(upload_id, "MEDIA_CLIENT", "此桌面版本需要 H.264 视频与 AAC 音轨，请升级后再上传其他格式。")
+        original, existing = save_original(file, digest, size, name, upload_id)
+        original_saved = True
+        if existing:
+            return jsonify(existing)
+        if not accepts_conversion or stream_copy_ready(original):
+            return jsonify(save_media(original, digest, name, digest, upload_id))
         for old, (stamp, _) in list(imports.items()):
             if time.monotonic() - stamp > 12 * 3600:
                 imports.pop(old, None)
@@ -390,18 +436,24 @@ def media():
         imports[ident] = (time.monotonic(), None)
         media_event(upload_id, f"收到 {received} 字节 · 开始转码", "info")
         try:
-            threading.Thread(target=convert_media, args=(ident,file,converted,name,digest,upload_id), daemon=True).start()
+            threading.Thread(target=convert_media, args=(ident,original,converted,name,digest,upload_id), daemon=True).start()
         except RuntimeError:
             imports.pop(ident, None)
-            return media_failure(upload_id, "MEDIA_START", "无法启动转码，请稍后重试。", 503)
+            message = "无法启动转码，请稍后重试。"
+            media_event(upload_id, message, "error")
+            return jsonify(ok=False, uploadFailure="MEDIA_START", message=message, sourceDigest=digest, originalSaved=True), 503
         handed_off = True
-        return jsonify(ok=True, importId=ident)
+        return jsonify(ok=True, importId=ident, sourceDigest=digest, originalSaved=True)
     except ClientDisconnected:
         return media_failure(upload_id, "HTTP_ABORTED", "上传连接提前结束。",
                              detail=f"连接提前结束 · 已读取 {received} / {size} 字节")
     except RequestEntityTooLarge:
         return media_failure(upload_id, "UPLOAD_SIZE", "文件超过 16 GiB。", 413)
     except (OSError, sqlite3.Error):
+        if original_saved:
+            message = "原片已保留，无法创建推流素材。请检查 VPS 可用磁盘和素材库。"
+            media_event(upload_id, message, "error")
+            return jsonify(ok=False, uploadFailure="MEDIA_SAVE", message=message, sourceDigest=digest, originalSaved=True), 500
         return media_failure(upload_id, "MEDIA_SAVE", "无法保存视频，请检查 VPS 可用磁盘。")
     finally:
         if not handed_off:

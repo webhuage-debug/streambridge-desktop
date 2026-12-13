@@ -17,7 +17,7 @@ root = Path(__file__).resolve().parents[1] / "src/server"
 port = 17301
 password = secrets.token_hex(20)
 files = {name:(root/name).read_text() for name in ("controller.py","store.py","worker.py")}
-legacy_files = {**files, "controller.py": files["controller.py"].replace(", mediaImport=True", "")}
+legacy_files = {**files, "controller.py": files["controller.py"].replace(", mediaImport=True, losslessMedia=True", "")}
 controller_digest = hashlib.sha256(files["controller.py"].encode()).hexdigest()
 
 
@@ -70,7 +70,7 @@ assert plan["upgrade"]
 assert deploy(action="install", install=False, instance=plan["instance"], upgrade=True,
               controllerDigest=controller_digest, files=files)["ready"]
 assert not deploy(action="check", controllerDigest=controller_digest)["upgrade"]
-assert deploy(action="diagnose")["mediaImport"]
+assert deploy(action="diagnose")["losslessMedia"]
 login()
 assert first==wait("running")
 request("control",id="1",revision="1",command="stop")
@@ -87,8 +87,8 @@ def sample(codec, format):
 
 def upload(data, name):
     digest = hashlib.sha256(data).hexdigest()
-    req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/media",data=data,headers={**headers,
-            "X-SHA256":digest,"X-Filename":name,"X-Media-Import":"1","Content-Type":"application/octet-stream"})
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/media/lossless",data=data,headers={**headers,
+            "X-SHA256":digest,"X-Filename":name,"Content-Type":"application/octet-stream"})
     with urllib.request.urlopen(req,timeout=40) as response:
         return json.load(response), digest
 
@@ -105,11 +105,14 @@ def imported(result):
 
 
 for codec, format, extension in [("libvpx", "webm", "webm"), ("libx265", "matroska", "mkv"), ("mpeg4", "avi", "avi")]:
-    result, digest = upload(sample(codec, format), "source."+extension)
+    source = sample(codec, format)
+    result, digest = upload(source, "source."+extension)
     result = imported(result)
-    assert result["sourceDigest"] == digest and result["digest"] != digest
-    assets = request("snapshot")["workspace"]["assets"]
-    assert any(a["name"] == "source."+extension for a in assets), assets
+    assert result["originalSaved"] and result["sourceDigest"] == digest and result["digest"] != digest
+    workspace = request("snapshot")["workspace"]
+    assert any(a["name"] == "source."+extension for a in workspace["assets"]), workspace["assets"]
+    assert {"digest": digest, "size": len(source), "name": "source."+extension, "assetId": result["id"]} in workspace["originals"]
+    assert subprocess.check_output(["docker", "exec", "sb-desktop-17301-api", "cat", "/data/"+digest]) == source
 result, digest = upload(sample("libx264", "matroska", "mkv"), "source-h264.mkv")
 assert imported(result)["sourceDigest"] == digest
 print("PASS imports of WebM/VP8, MKV/HEVC, AVI/MPEG-4 and MKV/H.264",flush=True)

@@ -13,7 +13,6 @@ const { checkLatest, downloadUpdate } = require('./updates.cjs');
 const { installerHash } = require('./update-delta.cjs');
 const { SavedLogin } = require('./saved-login.cjs');
 const { ClientLog, reason, uploadDetail } = require('./client-log.cjs');
-const { checkMediaCodec } = require('./media-check.cjs');
 const { installCloseActions } = require('./window-close.cjs');
 
 const page = path.join(__dirname, 'index.html');
@@ -250,32 +249,27 @@ function registerHandlers() {
   });
   handler('pick-video', () => withBackend(async backend => {
     if (!backend.authorized) return { kind: 'login-required' };
-    const mediaImport = backend.token && backend.mediaImport === true;
-    const filters = [{ name: '视频', extensions: mediaImport ? [...extensions, 'mpg','mpeg','wmv','asf','mts','m2ts','3gp','ogv'] : extensions }];
-    if (mediaImport) filters.push({ name: '所有文件', extensions: ['*'] });
+    if (!backend.losslessMedia) throw new Error('请先升级到支持原片校验和保留的 VPS 管理服务。');
+    const filters = [{ name: '视频', extensions: [...extensions, 'mpg','mpeg','wmv','asf','mts','m2ts','3gp','ogv'] },
+      { name: '所有文件', extensions: ['*'] }];
     const choice = await dialog.showOpenDialog(window, {
       title: '选择上传的视频', properties: ['openFile'], filters
     });
     if (choice.canceled) return null;
     const file = choice.filePaths[0];
     const stat = await fs.stat(file);
-    if (!stat.isFile() || !stat.size || (!mediaImport && !extensions.includes(path.extname(file).slice(1).toLowerCase()))) {
+    if (!stat.isFile() || !stat.size) {
       throw new Error('请选择有效的视频文件。');
     }
     const name = path.basename(file);
-    const oldBackend = '当前 VPS 后台仍使用旧版。到仪表盘用「部署 / 检查 VPS」升级管理服务，即可上传这类视频。';
-    let issue = '';
-    if (backend.token && !mediaImport) {
-      const ext = path.extname(file).slice(1).toLowerCase();
-      if (!['mp4','mov','m4v'].includes(ext) || await checkMediaCodec(file, stat.size)) issue = oldBackend;
-    }
-    backend.selected = issue ? null : { name, path: file, size: stat.size, mediaImport };
-    return { name, size: stat.size, issue };
+    backend.selected = { name, path: file, size: stat.size };
+    return { name, size: stat.size };
   }));
   handler('upload', async () => {
     if (startingInstaller) throw new Error('正在启动更新，请勿开始新的上传。');
     const backend = connection.backend;
     if (!backend?.selected || !backend.authorized) throw new Error('登录后台并选择视频后再上传。');
+    if (!backend.losslessMedia) throw new Error('请先升级到支持原片校验和保留的 VPS 管理服务。');
     if (backend.uploading) throw new Error('已有视频正在上传。');
     backend.uploading = true;
     backend.processingUpload = false;
@@ -297,7 +291,8 @@ function registerHandlers() {
         if (backend === connection.backend && !window.isDestroyed()) window.webContents.send('streambridge:progress', percent);
       });
       backend.selected = null;
-      if (data.kind === 'uploaded') logUpload(backend, 'success', '素材已入库');
+      if (data.kind === 'uploaded') logUpload(backend, 'success', '原片已校验并保留，推流素材已就绪');
+      else if (data.kind === 'original-only') logUpload(backend, 'warning', '原片已保留，推流副本未生成', data);
       else if (data.kind === 'login-required') logUpload(backend, 'warning', '素材未确认入库', { code: 'LOGIN_REQUIRED' });
       return backend === connection.backend ? data : {kind:'disconnected'};
     } catch (error) {

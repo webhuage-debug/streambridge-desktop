@@ -72,6 +72,7 @@ function render() {
   const workspace = ready && lastSnapshot?.workspace;
   managedReady = Boolean(workspace?.managed && workspace.online);
   const usable = ready && (!managed() || managedReady);
+  const canUpload = ready && managed() && lastSnapshot?.losslessMedia;
   $('plan').hidden = mode !== 'plan';
   $('managed-code').hidden = !managed();
   $('remember-label').hidden = !managed();
@@ -87,9 +88,9 @@ function render() {
   $('multi-target').hidden = $('resume').hidden = !managed();
   $('task-form').elements.recover.disabled = !managed() || $('task-form').elements.loop.value !== 'on';
   $('library').textContent = managed() ? '服务器素材库' : '本次连接上传的素材';
-  $('formats').textContent = !managed() ? '支持 MP4、MOV、MKV、FLV、AVI、TS、WebM 和 M4V' :
-    lastSnapshot?.mediaImport ? 'MP4、MOV、MKV、WebM、AVI 等 · VPS 按需转码 · 最多 16 GiB' :
-      '当前后台使用 H.264 MP4 · 升级 VPS 管理服务后可导入更多格式';
+  $('formats').textContent = ready && !canUpload ? '请连接支持原片校验和保留的 VPS 管理服务。' :
+    'MP4、MOV、MKV、WebM、AVI 等 · 原片逐字节校验并保留 · 最多 16 GiB';
+  $('originals-panel').hidden = !canUpload;
   $('rehearse').disabled = busy || !managedReady;
   for (const id of ['deploy-now','inspect','skip-plan']) $(id).disabled = busy;
   for (const item of document.querySelectorAll('[data-mode], #account-form button')) item.disabled = busy;
@@ -97,8 +98,8 @@ function render() {
   $('gate-text').textContent = connected ? '登录 StreamBridge 后台后即可同步数据。' : '先在仪表盘连接已部署的 VPS，再登录后台。';
   $('gate-action').textContent = connected ? '去登录' : '去连接';
   $('server-state').textContent = ready ? (managed() ? '新版服务 · ' : '原版后台 · ') + connectionForm.elements.host.value : connected ? 'SSH 已连接，等待后台登录。' : '尚未连接 VPS。';
-  $('pick-video').disabled = uploading || busy || !usable;
-  $('upload-video').disabled = uploading || busy || !usable || !selected || Boolean(selected.issue);
+  $('pick-video').disabled = uploading || busy || !canUpload;
+  $('upload-video').disabled = uploading || busy || !canUpload || !selected;
   $('upload-video').textContent = uploading ? '上传处理中…' : '开始上传';
   $('selected-file').textContent = selected ? selected.name + ' · ' + (selected.size / 1048576).toFixed(2) + ' MB' : '选择本机视频文件';
   $('task-fields').disabled = !workspace || !usable;
@@ -354,7 +355,7 @@ function refreshInterval() {
 
 function clearSession() {
   rendered.clear();
-  if (uploading) uploadStatus('error', '上传连接已结束，尚未确认入库。重新连接后先检查素材库，再决定是否重新上传。');
+  if (uploading) uploadStatus('error', '上传连接已结束。重新连接后请先查看「已校验原片」，再决定是否重新上传。');
   uploading = false;
   $('progress').hidden = true;
   clearAccount();
@@ -514,6 +515,12 @@ function updateLists() {
     button.onclick = () => { $('asset').value = item.id; navigate('tasks'); };
     return [element('strong',item.name),...(item.digest ? [element('span',(item.size/1048576).toFixed(2)+' MB · SHA-256 '+item.digest.slice(0,12),'muted')] : []),button];
   });
+  list('originals', workspace?.originals, '暂无已校验原片', item => {
+    const asset = workspace.assets.find(asset => asset.id === item.assetId);
+    const state = !asset ? '推流素材未就绪' : asset.digest === item.digest ? '可直接推流' : '推流副本已就绪';
+    return [element('strong', item.name), element('span', state, 'badge'),
+      element('span', (item.size/1048576).toFixed(2) + ' MiB · SHA-256 ' + item.digest, 'muted')];
+  });
   list('targets', workspace?.targets, workspace ? '暂无推流目标' : hint, target => [
     element('span','#' + target.id,'badge'),element('strong', target.name),
     ...(workspace.managed ? [targetButton(target)] : [])
@@ -565,22 +572,21 @@ function uploadStatus(state, text) {
 
 $('pick-video').onclick = () => run(() => operate(api.pickVideo(), file => {
   selected = file;
-  if (file.issue) uploadStatus('error', '无法上传。' + file.issue);
-  else uploadStatus('', '');
+  uploadStatus('', '');
 }));
 api.onProgress(percent => {
   if (!uploading) return;
   if (percent === 'processing') {
     $('progress').removeAttribute('value');
     $('progress').setAttribute('aria-label', '服务器转码中');
-    uploadStatus('active', '传输完成，VPS 正在转换视频，完成后会自动入库…');
+    uploadStatus('active', '原片已校验并保留，VPS 正在生成推流副本…');
     return;
   }
   $('progress').value = percent;
-  uploadStatus('active', percent === 100 ? '传输完成，正在等待服务器校验入库…' : '已传输 ' + percent + '%');
+  uploadStatus('active', percent === 100 ? '传输完成，VPS 正在核对原片的 SHA-256…' : '已传输 ' + percent + '%');
 });
 $('upload-video').onclick = async () => {
-  if (uploading || busy || !selected || selected.issue) return;
+  if (uploading || busy || !selected) return;
   const generation = connectionGeneration;
   uploading = true;
   render();
@@ -595,14 +601,14 @@ $('upload-video').onclick = async () => {
     if (item.kind === 'login-required') return expired();
     if (item.kind === 'disconnected') return disconnected();
     selected = null;
-    uploadStatus('success', '上传完成，已入库 · ' + item.name);
+    if (item.kind === 'uploaded') uploadStatus('success', '原片已校验并保留，可创建推流任务 · ' + item.name);
+    else uploadStatus('error', '原片已校验并保留。推流素材未就绪。' + item.message);
     while (busy && generation === connectionGeneration) await new Promise(resolve => setTimeout(resolve,100));
     if (generation !== connectionGeneration || mode !== 'dashboard') return;
     await run(async () => {
-      if (managed()) await refresh();
-      else uploads.push(item);
+      await refresh();
       updateLists();
-      $('asset').value = item.id;
+      if (item.kind === 'uploaded') $('asset').value = item.id;
     });
   } catch (error) {
     if (generation === connectionGeneration) {
@@ -847,7 +853,7 @@ async function inspect() {
       connectionForm.elements.host.value + ' · ' + info.system + ' · ' + info.cpus + ' 核',
       '可用内存 ' + info.memory + ' MiB · 可用磁盘 ' + (info.free/1024).toFixed(1) + ' GiB',
       info.install ? '需从官方软件源安装 Docker Engine、Compose 及相关组件。' : '复用 Docker ' + info.engine,
-      (info.upgrade ? '更新管理服务以支持更多视频格式，随后需重新登录。' :
+      (info.upgrade ? '更新管理服务以支持原片校验和保留，随后需重新登录。' :
         info.existing ? '检查并启动已有实例，保留账号和数据。' : '新建独立后台与推流服务。') + '目录 ' + info.path,
       '管理端口 127.0.0.1:' + info.port + ' · 容器随 Docker 启动 · 已授权的任务可能恢复',
       '镜像 ' + info.image

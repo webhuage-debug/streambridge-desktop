@@ -93,11 +93,15 @@ async function media(file, progress) {
   return { stream:Readable.from(chunks()), length:file.size, digest, filename:encodeURIComponent(file.name), mediaImport:file.mediaImport, uploadId:file.uploadId };
 }
 
-function decode(response) {
+function decode(response, sourceDigest) {
   if (response.status === 401) return { kind:'login-required' };
   if (response.status === 413) throw Object.assign(new Error('上传文件过大。'), { status: 413 });
   let data;
   try { data = JSON.parse(response.text); } catch { /* not a compatible response */ }
+  if (sourceDigest && response.status >= 400 && data?.originalSaved === true && data.sourceDigest === sourceDigest) {
+    return { kind:'original-only', message: String(data.message || '推流副本未能生成。').slice(0,160),
+      code: typeof data.uploadFailure === 'string' ? data.uploadFailure : undefined, status: response.status };
+  }
   if (response.status !== 200 || data?.ok !== true) {
     throw Object.assign(new Error(String(data?.message || '后台操作失败，请检查服务器状态。').slice(0,160)),
       { status: response.status, code: typeof data?.uploadFailure === 'string' ? data.uploadFailure : undefined });
@@ -108,7 +112,7 @@ function decode(response) {
 async function managedAction(backend, action, input, progress) {
   let route, body;
   if (action === 'upload') {
-    route = 'media';
+    route = 'media/lossless';
     body = await media(input, progress);
   } else if (action === 'add-task') {
     route = 'job';
@@ -124,8 +128,12 @@ async function managedAction(backend, action, input, progress) {
     route = action;
     body = input || {};
   } else throw new Error('未知操作。');
-  let data = decode(await backend.request('/v1/' + route, body));
-  if (action === 'upload' && data.importId && body.mediaImport) {
+  const sourceDigest = action === 'upload' ? body.digest : undefined;
+  let data = decode(await backend.request('/v1/' + route, body), sourceDigest);
+  if (action === 'upload' && data.importId) {
+    if (data.originalSaved !== true || data.sourceDigest !== sourceDigest) {
+      throw Object.assign(new Error('服务器未确认保留原片。'), { code:'UPLOAD_DIGEST' });
+    }
     if (!/^[a-f0-9]{32}$/.test(data.importId)) {
       throw Object.assign(new Error('服务器返回的转码编号无效。'), { code:'UPLOAD_RESPONSE' });
     }
@@ -133,7 +141,7 @@ async function managedAction(backend, action, input, progress) {
     progress('processing');
     do {
       await delay(3000, undefined, { ref: false });
-      data = decode(await backend.request(route));
+      data = decode(await backend.request(route), sourceDigest);
     } while (data.processing === true);
   }
   if (data.kind === 'login-required') {
@@ -147,7 +155,8 @@ async function managedAction(backend, action, input, progress) {
     return { kind:'login-required' };
   }
   if (action === 'upload') {
-    if ((data.sourceDigest ?? data.digest) !== body.digest) {
+    if (data.kind === 'original-only') return data;
+    if (data.originalSaved !== true || data.sourceDigest !== sourceDigest) {
       throw Object.assign(new Error('上传后摘要校验失败。'), { code: 'UPLOAD_DIGEST' });
     }
     return { kind:'uploaded', id:data.id, name:data.name };
@@ -166,10 +175,10 @@ async function managedSnapshot(backend, filter = {}) {
     return data;
   }
   if (backend.instance !== data.instance) throw new Error('后台实例已变化，请重新连接。');
-  const {workspace, events, more, resources, twoFactor, mediaImport} = data;
-  backend.mediaImport = mediaImport === true;
+  const {workspace, events, more, resources, twoFactor, losslessMedia} = data;
+  backend.losslessMedia = losslessMedia === true;
   backend.workspace = workspace;
-  return {kind:'snapshot', workspace, resources, events, more, twoFactor, mediaImport:backend.mediaImport, syncedAt:new Date().toISOString()};
+  return {kind:'snapshot', workspace, resources, events, more, twoFactor, losslessMedia:backend.losslessMedia, syncedAt:new Date().toISOString()};
 }
 
 module.exports = { deployment, managedAction, managedSnapshot, decode };

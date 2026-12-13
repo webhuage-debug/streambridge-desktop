@@ -76,6 +76,7 @@ def probe_health(port):
         "compatible": result.get("service") == "streambridge" and result.get("version") == VERSION,
         "online": result.get("online") is True,
         **({"mediaImport": True} if result.get("mediaImport") is True else {}),
+        **({"losslessMedia": True} if result.get("losslessMedia") is True else {}),
     }
 
 
@@ -107,7 +108,7 @@ def upgrade_controller(root, mark, desired, digest, api, port, running):
             run("docker","start",api)
             for _ in range(25):
                 try:
-                    if probe_health(port).get("mediaImport"):
+                    if probe_health(port).get("losslessMedia"):
                         break
                 except (OSError, ValueError):
                     pass

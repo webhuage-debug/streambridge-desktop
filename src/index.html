@@ -21,7 +21,7 @@
     </nav>
   </header>
   <main>
-    <header class="title"><div><h1 id="page-title">仪表盘</h1><p id="subtitle"></p></div><span class="badge">v0.3.12 · 试用版</span></header>
+    <header class="title"><div><h1 id="page-title">仪表盘</h1><p id="subtitle"></p></div><span class="badge">v0.3.13 · 试用版</span></header>
     <p id="activity" role="status" hidden></p>
     <p id="message" role="alert" hidden></p>
     <div class="panel syncbar" id="gate" hidden><p id="gate-text"></p><button class="primary" data-go="home" id="gate-action">去连接</button></div>
@@ -115,7 +115,7 @@
         <div class="upload-box">
           <svg viewBox="0 0 24 24"><path d="M12 16V3M7 8l5-5 5 5M3 14v6h18v-6"/></svg>
           <strong id="selected-file">选择本机视频文件</strong>
-          <p id="formats">MP4 · H.264 视频 · AAC 音频或无声 · 最多 16 GiB</p>
+          <p id="formats">MP4、MOV、MKV、WebM、AVI 等 · 原片逐字节校验并保留 · 最多 16 GiB</p>
           <div class="actions"><button id="pick-video">选择视频</button><button class="primary" id="upload-video">开始上传</button></div>
           <progress hidden id="progress" max="100" value="0" aria-label="上传进度"></progress>
           <p id="upload-state" role="status" class="upload-result" hidden></p>
@@ -124,6 +124,7 @@
         </div>
       </section>
       <section class="panel"><h2 id="library">服务器素材库</h2><div id="uploads"></div></section>
+      <section class="panel" id="originals-panel" hidden><h2>已校验原片</h2><div id="originals"></div></section>
     </div>
     <div data-view="tasks" hidden>
       <section class="panel">
@@ -194,7 +195,7 @@
         <div class="actions"><button type="button" id="forget-login">忘记已保存的登录</button></div>
       </section>
       <section class="panel" aria-labelledby="update-title">
-        <div class="syncbar"><h2 id="update-title">关于与更新</h2><span id="update-version" class="badge">v0.3.12</span></div>
+        <div class="syncbar"><h2 id="update-title">关于与更新</h2><span id="update-version" class="badge">v0.3.13</span></div>
         <p id="update-status" role="status">正在准备检查更新…</p>
         <details id="update-details" hidden><summary>查看发布说明</summary><p id="update-notes"></p></details>
         <div class="update-transfer" id="update-transfer" hidden>
