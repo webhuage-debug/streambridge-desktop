@@ -27,6 +27,8 @@ nav button[aria-current], .badge { background: var(--accent); color: var(--blue)
 svg { width: 17px; height: 17px; stroke: currentColor; stroke-width: 1.8; fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .badge { font-size: 12px; }
 .badge.warning { color: var(--error); background: var(--error-bg); }
+button.danger { color: var(--error); }
+button.danger:enabled:hover, dialog button.danger { color: var(--error); background: var(--error-bg); }
 #update-indicator { width: 7px; height: 7px; border-radius: 50%; background: var(--blue); }
 #update-details summary { cursor: pointer; color: var(--blue); width: fit-content; }
 #update-notes { margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }

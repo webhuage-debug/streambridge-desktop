@@ -25,27 +25,29 @@ pending = {}
 failures = []
 auth_lock = threading.Lock()
 upload_lock = threading.Lock()
-originals_lock = threading.Lock()
-originals_ready = False
+schema_lock = threading.Lock()
+schema_ready = False
 imports = {}
 MEDIA_LIMIT = 16 * 1024**3
 DISK_RESERVE = 512 * 1024**2
 MEDIA_FORMATS = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,flv,mpegts,mpeg,mpegvideo,asf,ogg"
+BUSY_OUTPUT = "wanted=1 OR state IN ('starting','running','stopping')"
 
 
 def bad(message, code=400):
     return jsonify(ok=False, message=message), code
 
 
-def ensure_originals():
-    global originals_ready
-    with originals_lock:
-        if not originals_ready:
+def ensure_controller_schema():
+    global schema_ready
+    with schema_lock:
+        if not schema_ready:
             with db(True) as c:
                 c.execute("""CREATE TABLE IF NOT EXISTS media_originals (
                     digest TEXT PRIMARY KEY, size INTEGER NOT NULL, name TEXT NOT NULL,
                     media INTEGER REFERENCES media(id))""")
-            originals_ready = True
+                c.execute("CREATE TABLE IF NOT EXISTS deleted_jobs (job INTEGER PRIMARY KEY REFERENCES jobs(id))")
+            schema_ready = True
 
 
 def field(key, limit=100):
@@ -169,9 +171,13 @@ def history(c):
 
 @app.get("/v1/snapshot")
 def status():
-    ensure_originals()
+    ensure_controller_schema()
     with db() as c:
         workspace = snapshot(c)
+        deleted = {str(row[0]) for row in c.execute("SELECT job FROM deleted_jobs")}
+        busy = {str(row[0]) for row in c.execute(f"SELECT DISTINCT job FROM outputs WHERE {BUSY_OUTPUT}")}
+        workspace["tasks"] = [dict(task, canDelete=task["id"] not in busy)
+                              for task in workspace["tasks"] if task["id"] not in deleted]
         workspace["originals"] = [dict(digest=row["digest"], size=row["size"], name=row["name"],
                                        assetId=str(row["media"]) if row["media"] is not None else None)
                                   for row in c.execute("SELECT digest,size,name,media FROM media_originals ORDER BY rowid DESC")]
@@ -230,9 +236,23 @@ def new_job():
 
 @app.post("/v1/control")
 def operate():
+    ensure_controller_schema()
     with db(True) as c:
         try:
-            control(c, int(field("id")), field("revision"), field("command"))
+            job = int(field("id"))
+            revision, command = field("revision"), field("command")
+            if c.execute("SELECT 1 FROM deleted_jobs WHERE job=?", (job,)).fetchone():
+                raise ValueError("任务已删除，请刷新列表。")
+            if command == "delete":
+                current = c.execute("SELECT revision FROM jobs WHERE id=?", (job,)).fetchone()
+                if not current or str(current[0]) != revision:
+                    raise ValueError("任务已变化，请刷新后重试。")
+                if c.execute(f"SELECT 1 FROM outputs WHERE job=? AND ({BUSY_OUTPUT})", (job,)).fetchone():
+                    raise ValueError("任务仍在运行或停止中，请先停止推流并等待结束。")
+                c.execute("INSERT INTO deleted_jobs(job) VALUES(?)", (job,))
+                audit(c, "已从列表删除任务", "warning", job)
+            else:
+                control(c, job, revision, command)
         except ValueError as exc:
             return bad(str(exc) if str(exc).startswith(("任务","执行","无效")) else "任务参数错误。", 409)
     return jsonify(ok=True)
@@ -248,6 +268,7 @@ def register(c, file, digest, name):
 
 @app.post("/v1/rehearse")
 def rehearse():
+    ensure_controller_schema()
     if not upload_lock.acquire(False):
         return bad("请等待素材处理完成。")
     sample = ROOT / "sample.part"
@@ -257,7 +278,8 @@ def rehearse():
                 return bad("执行服务未就绪。")
             existing = c.execute("""SELECT j.id FROM jobs j JOIN outputs o ON j.id=o.job
                                     JOIN targets t ON o.target=t.id WHERE t.destination IS NULL
-                                    AND j.name='双路试播' LIMIT 1""").fetchone()
+                                    AND j.name='双路试播' AND j.id NOT IN (SELECT job FROM deleted_jobs)
+                                    LIMIT 1""").fetchone()
             if existing:
                 return jsonify(ok=True)
         subprocess.run([FF,"-nostdin","-loglevel","error","-y","-f","lavfi","-i","testsrc2=size=480x270:rate=25",
@@ -265,7 +287,14 @@ def rehearse():
                        check=True, timeout=30, stderr=subprocess.DEVNULL)
         with db(True) as c:
             ident = register(c, sample, hashlib.sha256(sample.read_bytes()).hexdigest(), "试播测试图.mp4")
-            targets = [c.execute("INSERT INTO targets(name) VALUES(?)", ("隔离接收端 "+k,)).lastrowid for k in "AB"]
+            targets = []
+            for suffix in "AB":
+                name = "隔离接收端 " + suffix
+                c.execute("INSERT OR IGNORE INTO targets(name) VALUES(?)", (name,))
+                row = c.execute("SELECT id FROM targets WHERE name=? AND destination IS NULL", (name,)).fetchone()
+                if not row:
+                    return bad("隔离接收端名称已被占用。", 409)
+                targets.append(row[0])
             create_job(c, "双路试播", ident, targets, True, False)
     finally:
         sample.unlink(missing_ok=True)
@@ -404,7 +433,7 @@ def media():
     original_saved = False
     received = 0
     try:
-        ensure_originals()
+        ensure_controller_schema()
         media_event(upload_id, f"开始接收 · 预计 {size} 字节", "info")
         converted.unlink(missing_ok=True)
         with file.open("wb") as output:

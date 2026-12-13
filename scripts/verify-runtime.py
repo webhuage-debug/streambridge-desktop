@@ -108,6 +108,8 @@ try:
     assert api.post("/v1/control", headers=headers, data=dict(id="2", revision="0", command="start")).status_code == 409
     assert api.post("/v1/control", headers=headers, data=dict(id="1", revision="0", command="start")).status_code == 409
     first = outputs(wait(live))
+    assert not state()["tasks"][0]["canDelete"]
+    assert api.post("/v1/control", headers=headers, data=dict(id="2", revision="1", command="delete")).status_code == 409
     print("PASS authentication, hash, duplicate start, destination conflict and two RTMP receivers", flush=True)
     interrupt()
     partial = outputs(wait(lambda s: any(o["state"]=="retry" for o in outputs(s))))
@@ -143,6 +145,19 @@ try:
     shutdown()
     start()
     assert outputs(state())[0]["state"]=="done"
+    before = state()
+    finished = before["tasks"][0]
+    assert finished["canDelete"]
+    assert api.post("/v1/control", headers=headers,
+                    data=dict(id=finished["id"], revision="0", command="delete")).status_code == 409
+    control("delete")
+    after = state()
+    assert after["tasks"] == before["tasks"][1:]
+    assert after["assets"] == before["assets"] and after["targets"] == before["targets"]
+    assert api.post("/v1/control", headers=headers,
+                    data=dict(id=finished["id"], revision=finished["revision"], command="start")).status_code == 409
+    events = api.get("/v1/snapshot", query_string={"job": finished["id"]}, headers=headers).json["events"]
+    assert events[0]["action"] == "已从列表删除任务" and len(events) > 1
     seed = post("account", action="bind", password=password)["seed"]
     post("account", action="confirm", password=password, newcode=pyotp.TOTP(seed).now())
     assert api.get("/v1/snapshot", headers=headers).status_code==401

@@ -530,21 +530,36 @@ function updateLists() {
     const command = (workspace.managed ? task.active : task.status === '推流中') ? 'stop' : 'start';
     const button = element('button', command === 'start' ? '启动推流' : '停止推流');
     button.dataset.control = command;
-    button.onclick = () => {
-      const dialog = $('confirm-control');
-      $('confirm-title').textContent = '确认' + button.textContent + '？';
-      $('confirm-text').textContent = '任务 #' + task.id + '「' + task.name + '」 · 目标「' + task.target + '」' +
-        (command === 'start' ? '。确认后将向以上目标发送视频。' + (task.recover ? '异常或服务重启后将自动从头重播。' : '') : '。确认后将停止所有输出并取消重试。');
-      dialog.returnValue = 'cancel';
-      dialog.onclose = () => {
-        if (dialog.returnValue === 'ok') run(() => operate(api.control({ id: task.id, command, revision:task.revision })));
-      };
-      dialog.showModal();
-    };
-    if (workspace.managed) return [element('strong','#'+task.id+'  '+task.name),element('span', task.loop ? (task.recover ? '循环 · 自动恢复' : '循环 · 手动恢复') : '播放一次','badge'),button,outputList(task.outputs)];
+    button.onclick = () => confirmTaskAction(task, command, button.textContent,
+      '目标「' + task.target + '」。' + (command === 'start' ? '确认后将向以上目标发送视频。' +
+        (task.recover ? '异常或服务重启后将自动从头重播。' : '') : '确认后将停止所有输出并取消重试。'));
+    if (workspace.managed) {
+      const actions = [button];
+      if (task.canDelete) {
+        const remove = element('button', '删除任务', 'danger');
+        remove.dataset.control = 'delete';
+        remove.onclick = () => confirmTaskAction(task, 'delete', '删除任务', '将从直播任务列表移除。素材、推流目标和历史日志仍可使用。');
+        actions.push(remove);
+      }
+      return [element('strong','#'+task.id+'  '+task.name),element('span', task.loop ? (task.recover ? '循环 · 自动恢复' : '循环 · 手动恢复') : '播放一次','badge'),...actions,outputList(task.outputs)];
+    }
     return [element('strong', '#' + task.id + '  ' + task.name), element('span', task.target), element('span',task.status,'badge'),button];
   });
   updateLogs();
+}
+
+function confirmTaskAction(task, command, title, description) {
+  const dialog = $('confirm-control');
+  const confirm = dialog.querySelector('[value=ok]');
+  $('confirm-title').textContent = '确认' + title + '？';
+  $('confirm-text').textContent = '任务 #' + task.id + '「' + task.name + '」。' + description;
+  confirm.textContent = command === 'delete' ? '删除任务' : '确认';
+  confirm.className = command === 'delete' ? 'danger' : 'primary';
+  dialog.returnValue = 'cancel';
+  dialog.onclose = () => {
+    if (dialog.returnValue === 'ok') run(() => operate(api.control({ id: task.id, command, revision:task.revision })));
+  };
+  dialog.showModal();
 }
 
 async function operate(reply, onSuccess) {
@@ -854,7 +869,7 @@ async function inspect() {
       connectionForm.elements.host.value + ' · ' + info.system + ' · ' + info.cpus + ' 核',
       '可用内存 ' + info.memory + ' MiB · 可用磁盘 ' + (info.free/1024).toFixed(1) + ' GiB',
       info.install ? '需从官方软件源安装 Docker Engine、Compose 及相关组件。' : '复用 Docker ' + info.engine,
-      (info.upgrade ? '更新管理服务以支持原片校验和保留，随后需重新登录。' :
+      (info.upgrade ? '升级管理服务以启用新版客户端功能，随后需重新登录。' :
         info.existing ? '检查并启动已有实例，保留账号和数据。' : '新建独立后台与推流服务。') + '目录 ' + info.path,
       '管理端口 127.0.0.1:' + info.port + ' · 容器随 Docker 启动 · 已授权的任务可能恢复',
       '镜像 ' + info.image
