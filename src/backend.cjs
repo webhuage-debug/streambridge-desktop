@@ -43,7 +43,7 @@ function requestThroughSsh(client, port, path, form, cookie, token) {
           return;
         }
         if (error) {
-          finish(new Error('SSH 已连接，但无法转发到 VPS 的 127.0.0.1:' + port + '。请检查后台服务和 SSH 转发权限。'));
+          finish(Object.assign(new Error('SSH 已连接，但无法转发到 VPS 的 127.0.0.1:' + port + '。请检查后台服务和 SSH 转发权限。'), { code: 'SSH_FORWARD' }));
           return;
         }
         clearTimeout(timer);
@@ -67,6 +67,7 @@ function requestThroughSsh(client, port, path, form, cookie, token) {
             headers['Content-Type'] = 'application/octet-stream';
             headers['X-SHA256'] = upload.digest;
             headers['X-Filename'] = upload.filename;
+            if (upload.uploadId) headers['X-Upload-ID'] = upload.uploadId;
             if (upload.mediaImport) headers['X-Media-Import'] = '1';
           }
           headers['Content-Length'] = upload.length;
@@ -86,26 +87,27 @@ function requestThroughSsh(client, port, path, form, cookie, token) {
               request.destroy();
             } else buffers.push(chunk);
           });
-          response.once('aborted', () => finish(new Error('后台连接提前关闭。')));
-          response.once('error', () => finish(new Error('无法读取后台响应。')));
+          response.once('aborted', () => finish(Object.assign(new Error('后台连接提前关闭。'), { code: 'HTTP_ABORTED' })));
+          response.once('error', error => finish(Object.assign(new Error('无法读取后台响应。'), { code: error.code })));
           response.once('end', () => finish(null, {
             status: response.statusCode,
             headers: response.headers,
             text: Buffer.concat(buffers).toString('utf8')
           }));
         });
-        request.once('error', () => finish(new Error('无法读取后台响应，请检查远端服务。')));
+        request.once('error', error => finish(Object.assign(new Error('无法读取后台响应，请检查远端服务。'), { code: error.code })));
         if (upload) {
-          upload.stream.once('error', () => {
+          upload.stream.once('error', error => {
             request.destroy();
-            finish(new Error('无法继续读取视频，请重新选择文件。'));
+            const code = error.code === 'UPLOAD_CHANGED' ? error.code : 'LOCAL_READ';
+            finish(Object.assign(new Error('无法继续读取视频，请重新选择文件。'), { code }));
           });
           upload.stream.on('data', () => timer.refresh());
           upload.stream.pipe(request);
         } else request.end(body);
       });
     } catch {
-      finish(new Error('SSH 连接已断开。'));
+      finish(Object.assign(new Error('SSH 连接已断开。'), { code: 'SSH_CLOSED' }));
     }
   });
 }

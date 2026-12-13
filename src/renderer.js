@@ -45,6 +45,7 @@ function navigate(next) {
   if (page === 'settings' && next !== page) clearAccount();
   page = next;
   if (page === 'settings') void readClosePreference();
+  if (page === 'logs') void readClientLogs();
   for (const button of document.querySelectorAll('[data-page]')) {
     if (button.dataset.page === page) {
       button.setAttribute('aria-current','page');
@@ -92,7 +93,7 @@ function render() {
   $('rehearse').disabled = busy || !managedReady;
   for (const id of ['deploy-now','inspect','skip-plan']) $(id).disabled = busy;
   for (const item of document.querySelectorAll('[data-mode], #account-form button')) item.disabled = busy;
-  $('gate').hidden = ['home','settings'].includes(page) || ready;
+  $('gate').hidden = ['home','settings','logs'].includes(page) || ready;
   $('gate-text').textContent = connected ? '登录 StreamBridge 后台后即可同步数据。' : '先在仪表盘连接已部署的 VPS，再登录后台。';
   $('gate-action').textContent = connected ? '去登录' : '去连接';
   $('server-state').textContent = ready ? (managed() ? '新版服务 · ' : '原版后台 · ') + connectionForm.elements.host.value : connected ? 'SSH 已连接，等待后台登录。' : '尚未连接 VPS。';
@@ -454,16 +455,49 @@ function options(id, items, empty) {
 }
 
 function updateLogs() {
-  const events = connected && mode === 'dashboard' ? lastSnapshot?.events : null;
+  const live = connected && mode === 'dashboard';
+  const events = lastSnapshot?.events;
+  const status = $('server-log-status');
+  status.hidden = live || !events;
+  status.textContent = '以下是本次打开软件后最后同步的后台事件。重新连接后可刷新。';
   const level = $('level').value;
   const visible = events?.filter(entry => !level || entry.level.toLowerCase() === level);
   const labels = { success: '成功', info: '信息', warning: '警告', error: '错误' };
-  const empty = events ? '暂无符合条件的事件' : connected && mode === 'dashboard' ? '暂时无法读取日志' : '登录后显示后台事件';
+  const empty = events ? '暂无符合条件的事件' : live ? '暂时无法读取日志' : '登录后同步后台事件';
   list('log-list', visible, empty, entry => [
     element('time', entry.time), element('span', labels[entry.level] || entry.level,'badge'),
     element('strong', [entry.job && '任务 #' + entry.job, entry.action, entry.run].filter(Boolean).join(' · '))
   ]);
 }
+
+let clientLogRead = 0;
+async function readClientLogs() {
+  const request = ++clientLogRead;
+  try {
+    const { events, unsaved } = await result(api.clientLogs());
+    if (request !== clientLogRead) return;
+    const issues = $('client-log-level').value === 'issues';
+    const visible = issues ? events.filter(entry => ['warning','error'].includes(entry.level)) : events;
+    const labels = { success:'成功', info:'信息', warning:'警告', error:'错误' };
+    $('client-log-status').textContent = unsaved ? '本机日志文件暂时无法读写，本次记录仍可查看。' :
+      '记录保存在本机，断开 VPS 后也可以查看。';
+    list('client-log-list', visible, '暂无符合条件的本机记录', entry => {
+      const time = element('time', new Date(entry.time).toLocaleString('zh-CN', { hour12:false }));
+      time.dateTime = entry.time;
+      const badge = element('span', labels[entry.level] || '信息',
+        ['warning','error'].includes(entry.level) ? 'badge warning' : 'badge');
+      const summary = element('div', '', 'client-log-summary');
+      summary.append(element('strong', entry.action));
+      if (entry.detail) summary.append(element('small', entry.detail));
+      return [time, badge, summary];
+    });
+  } catch {
+    if (request === clientLogRead) $('client-log-status').textContent = '暂时无法读取本机记录。';
+  }
+}
+
+$('client-log-level').onchange = readClientLogs;
+api.onClientLogChanged(() => { if (page === 'logs') void readClientLogs(); });
 
 function updateLists() {
   const ready = connected && mode === 'dashboard';
@@ -526,6 +560,7 @@ function uploadStatus(state, text) {
   status.hidden = failed || !text;
   alert.textContent = failed ? text : '';
   alert.hidden = !failed;
+  $('view-upload-log').hidden = !failed;
 }
 
 $('pick-video').onclick = () => run(() => operate(api.pickVideo(), file => {

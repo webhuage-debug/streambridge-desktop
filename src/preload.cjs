@@ -25,6 +25,10 @@ contextBridge.exposeInMainWorld('streamBridge', {
   onProgress(callback) {
     ipcRenderer.on('streambridge:progress', (_event, percent) => callback(percent));
   },
+  clientLogs: () => ipcRenderer.invoke('streambridge:client-logs'),
+  onClientLogChanged(callback) {
+    ipcRenderer.on('streambridge:client-log-changed', () => callback());
+  },
   chooseKey: () => ipcRenderer.invoke('streambridge:choose-key'),
   connect: input => ipcRenderer.invoke('streambridge:connect', input),
   trust: challenge => ipcRenderer.invoke('streambridge:trust', challenge),

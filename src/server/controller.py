@@ -14,6 +14,7 @@ from urllib.parse import unquote, urlsplit
 import psutil
 import pyotp
 from flask import Flask, jsonify, request
+from werkzeug.exceptions import ClientDisconnected, RequestEntityTooLarge
 
 from store import FF, ROOT, VERSION, audit, control, db, healthy, password_hash, snapshot
 
@@ -274,19 +275,34 @@ def stream_copy_ready(file):
             and len(audio) <= 1 and all(track.startswith("aac") for track in audio))
 
 
-def save_media(file, digest, name, source_digest):
+def media_event(upload_id, message, level="warning"):
+    detail = f"素材上传 {upload_id} · {message}"
+    try:
+        with db(True) as c:
+            audit(c, detail, level)
+    except sqlite3.Error:
+        app.logger.warning("%s", detail)
+
+
+def media_failure(upload_id, code, message, status=400, detail=None):
+    media_event(upload_id, detail or message)
+    return jsonify(ok=False, message=message, uploadFailure=code), status
+
+
+def save_media(file, digest, name, source_digest, upload_id):
     with db(True) as c:
         ident = register(c, file, digest, name)
-        audit(c, "素材已校验并入库", "success")
+        audit(c, f"素材已校验并入库 · 上传 {upload_id}", "success")
     return dict(ok=True, id=str(ident), name=name, digest=digest, sourceDigest=source_digest)
 
 
-def convert_media(ident, file, converted, name, source_digest):
-    result = dict(ok=False, message="无法解码这份视频。请检查格式或文件是否损坏。")
+def convert_media(ident, file, converted, name, source_digest, upload_id):
+    result = dict(ok=False, uploadFailure="MEDIA_DECODE", message="无法解码这份视频。请检查格式或文件是否损坏。")
     try:
         budget = min(MEDIA_LIMIT, shutil.disk_usage(ROOT).free - DISK_RESERVE)
         if budget <= 0:
-            raise OSError("Not enough space")
+            result = dict(ok=False, uploadFailure="MEDIA_SPACE", message="VPS 磁盘空间不足，无法开始转码。")
+            return
         task = subprocess.run(["nice", "-n", "10", *ffmpeg_input(file, MEDIA_FORMATS), "-v", "error",
                                "-xerror", "-filter_threads", "1", "-map", "0:V:0", "-map", "0:a:0?",
                                "-vf", "scale=w='min(1920,iw)':h='min(1920,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
@@ -295,24 +311,28 @@ def convert_media(ident, file, converted, name, source_digest):
                                "-map_chapters", "-1", "-fs", str(budget), "-f", "mp4", str(converted)],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=7200)
         if converted.exists() and converted.stat().st_size >= budget:
-            result = dict(ok=False, message="转码结果超过文件大小或可用磁盘空间上限。")
+            result = dict(ok=False, uploadFailure="MEDIA_SPACE", message="转码结果超过文件大小或可用磁盘空间上限。")
         elif task.returncode == 0 and stream_copy_ready(converted):
             checksum = hashlib.sha256()
             with converted.open("rb") as output:
                 while chunk := output.read(1024*1024):
                     checksum.update(chunk)
-            result = save_media(converted, checksum.hexdigest(), name, source_digest)
+            result = save_media(converted, checksum.hexdigest(), name, source_digest, upload_id)
     except subprocess.TimeoutExpired:
-        result = dict(ok=False, message="VPS 转码超过两小时。可先将素材分段后再上传。")
+        result = dict(ok=False, uploadFailure="MEDIA_TIMEOUT", message="VPS 转码超过两小时。可先将素材分段后再上传。")
     except (OSError, sqlite3.Error):
-        result = dict(ok=False, message="无法保存转码结果，请检查 VPS 可用磁盘和素材库。")
+        result = dict(ok=False, uploadFailure="MEDIA_SAVE", message="无法保存转码结果，请检查 VPS 可用磁盘和素材库。")
     finally:
         try:
             file.unlink(missing_ok=True)
             converted.unlink(missing_ok=True)
         finally:
-            imports[ident] = (time.monotonic(), result)
-            upload_lock.release()
+            try:
+                if not result["ok"]:
+                    media_event(upload_id, "转码失败 · " + result["message"], "error")
+            finally:
+                imports[ident] = (time.monotonic(), result)
+                upload_lock.release()
 
 
 @app.get("/v1/media/import/<ident>")
@@ -324,35 +344,43 @@ def media_import(ident):
     if result is None:
         return jsonify(ok=True, processing=True)
     if not result["ok"]:
-        return bad(result["message"])
+        return jsonify(result), 400
     return jsonify(result)
 
 
 @app.post("/v1/media")
 def media():
+    supplied_id = request.headers.get("X-Upload-ID", "")
+    upload_id = supplied_id if re.fullmatch(r"[a-f0-9]{32}", supplied_id) else secrets.token_hex(16)
     size = request.content_length
+    if size and size > MEDIA_LIMIT:
+        return media_failure(upload_id, "UPLOAD_SIZE", "文件超过 16 GiB。", 413)
     if not size or size > shutil.disk_usage(ROOT).free-DISK_RESERVE:
-        return bad("文件为空或可用空间不足，服务器需预留 512 MiB。")
+        return media_failure(upload_id, "MEDIA_SPACE", "文件为空或可用空间不足，服务器需预留 512 MiB。")
     if not upload_lock.acquire(False):
-        return bad("正在处理另一份素材。")
+        return media_failure(upload_id, "MEDIA_BUSY", "正在处理另一份素材。", 409)
     file = ROOT / "incoming.part"
     converted = ROOT / "converted.part"
     handed_off = False
+    received = 0
     try:
+        media_event(upload_id, f"开始接收 · 预计 {size} 字节", "info")
         converted.unlink(missing_ok=True)
         checksum = hashlib.sha256()
         with file.open("wb") as output:
             while chunk := request.stream.read(1024*1024):
                 output.write(chunk)
                 checksum.update(chunk)
+                received += len(chunk)
         digest = checksum.hexdigest()
-        if file.stat().st_size != size or digest != request.headers.get("X-SHA256"):
-            return bad("文件大小或 SHA-256 不一致，请重新上传。")
+        if received != size or digest != request.headers.get("X-SHA256"):
+            return media_failure(upload_id, "UPLOAD_DIGEST", "文件大小或 SHA-256 不一致，请重新上传。",
+                                 detail=f"校验失败 · 已接收 {received} / {size} 字节")
         name = unquote(request.headers.get("X-Filename", "video.mp4"))[:160]
         if stream_copy_ready(file):
-            return jsonify(save_media(file, digest, name, digest))
+            return jsonify(save_media(file, digest, name, digest, upload_id))
         if request.headers.get("X-Media-Import") != "1":
-            return bad("此桌面版本需要 H.264 视频与 AAC 音轨，请升级后再上传其他格式。")
+            return media_failure(upload_id, "MEDIA_CLIENT", "此桌面版本需要 H.264 视频与 AAC 音轨，请升级后再上传其他格式。")
         for old, (stamp, _) in list(imports.items()):
             if time.monotonic() - stamp > 12 * 3600:
                 imports.pop(old, None)
@@ -360,15 +388,21 @@ def media():
             imports.pop(next(iter(imports)))
         ident = secrets.token_hex(16)
         imports[ident] = (time.monotonic(), None)
+        media_event(upload_id, f"收到 {received} 字节 · 开始转码", "info")
         try:
-            threading.Thread(target=convert_media, args=(ident,file,converted,name,digest), daemon=True).start()
+            threading.Thread(target=convert_media, args=(ident,file,converted,name,digest,upload_id), daemon=True).start()
         except RuntimeError:
             imports.pop(ident, None)
-            return bad("无法启动转码，请稍后重试。", 503)
+            return media_failure(upload_id, "MEDIA_START", "无法启动转码，请稍后重试。", 503)
         handed_off = True
         return jsonify(ok=True, importId=ident)
-    except OSError:
-        return bad("无法保存视频，请检查 VPS 可用磁盘。")
+    except ClientDisconnected:
+        return media_failure(upload_id, "HTTP_ABORTED", "上传连接提前结束。",
+                             detail=f"连接提前结束 · 已读取 {received} / {size} 字节")
+    except RequestEntityTooLarge:
+        return media_failure(upload_id, "UPLOAD_SIZE", "文件超过 16 GiB。", 413)
+    except (OSError, sqlite3.Error):
+        return media_failure(upload_id, "MEDIA_SAVE", "无法保存视频，请检查 VPS 可用磁盘。")
     finally:
         if not handed_off:
             try:

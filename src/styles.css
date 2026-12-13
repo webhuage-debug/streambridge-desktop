@@ -38,6 +38,8 @@ svg { width: 17px; height: 17px; stroke: currentColor; stroke-width: 1.8; fill: 
 }
 .update-ring::before { content: ""; position: absolute; inset: 5px; border-radius: inherit; background: var(--surface); z-index: -1; }
 .update-ring strong, #update-bytes, #update-checked { font-variant-numeric: tabular-nums; }
+.client-log-summary { display: grid; gap: 3px; flex-basis: 100%; overflow-wrap: anywhere; }
+#client-log-list time { color: var(--muted); font-variant-numeric: tabular-nums; }
 @media (forced-colors: active) { .update-ring { border: 2px solid CanvasText; } }
 main { max-width: 1080px; margin: auto; padding: 22px clamp(16px,4vw,36px) 30px; display: grid; gap: 15px; }
 h1, h2, p, ul, dl, dd { margin: 0; }

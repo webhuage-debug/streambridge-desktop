@@ -5,6 +5,7 @@ const fs = require('node:fs/promises');
 const { isIP } = require('node:net');
 const { Client } = require('ssh2');
 const { Backend } = require('./backend.cjs');
+const { sshCloseCode } = require('./client-log.cjs');
 
 function parseSettings(input) {
   const host = String(input?.host ?? '').trim().replace(/^\[([^\]]+)\]$/, '$1').toLowerCase();
@@ -115,10 +116,14 @@ class Connection {
     backend.settings = settings;
     backend.fingerprint = fingerprint;
     this.backend = backend;
+    let error;
+    let ended = false;
+    client.on('error', err => { error = err; });
+    client.once('end', () => { ended = true; });
     client.once('close', () => {
       if (this.backend !== backend) return;
       this.backend = null;
-      this.onClose();
+      this.onClose(backend, sshCloseCode(error, ended));
     });
     return { kind: 'connected' };
   }

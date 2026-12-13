@@ -12,6 +12,7 @@ const { deployment } = require('./managed.cjs');
 const { checkLatest, downloadUpdate } = require('./updates.cjs');
 const { installerHash } = require('./update-delta.cjs');
 const { SavedLogin } = require('./saved-login.cjs');
+const { ClientLog, reason, uploadDetail } = require('./client-log.cjs');
 const { checkMediaCodec } = require('./media-check.cjs');
 const { installCloseActions } = require('./window-close.cjs');
 
@@ -25,6 +26,20 @@ let closePreference = 'ask';
 let closeChoice;
 let updateDownload;
 let startingInstaller = false;
+let clientLog;
+let exiting = false;
+const loggedOperations = {
+  connect: 'SSH 连接失败', trust: 'SSH 主机校验失败', login: '后台登录失败',
+  health: 'VPS 连接检测失败', deployment: 'VPS 部署或检查失败', snapshot: '后台同步失败',
+  'pick-video': '无法读取所选视频', 'download-update': '更新下载失败', 'install-update': '安装更新失败',
+};
+
+function logUpload(backend, level, action, error) {
+  if (!backend?.activeUpload) return;
+  const upload = backend.activeUpload;
+  backend.activeUpload = null;
+  clientLog.add(level, action, uploadDetail(upload, reason(error)));
+}
 
 async function saveClosePreference(preference) {
   if (!['ask', 'background', 'exit'].includes(preference)) throw new Error('请选择有效的关闭窗口方式。');
@@ -63,6 +78,7 @@ function handler(name, fn) {
     try {
       return { ok: true, result: await fn(payload) };
     } catch (error) {
+      if (Object.hasOwn(loggedOperations, name)) clientLog.add('error', loggedOperations[name], reason(error));
       return { ok: false, message: error instanceof Error ? error.message : '操作失败。' };
     }
   });
@@ -104,6 +120,7 @@ async function withBackend(fn) {
 }
 
 function registerHandlers() {
+  handler('client-logs', () => clientLog.snapshot());
   handler('close-preference', value => value === undefined ? closePreference : saveClosePreference(value));
   handler('close-choice', input => {
     if (!closeChoice || input?.id !== closeChoice.id || !['background', 'exit', 'cancel'].includes(input.action)) return;
@@ -127,6 +144,7 @@ function registerHandlers() {
         return { kind: 'unavailable', settings, message: '已保存的主机指纹无法核对。请核实服务器身份后手动连接。' };
       }
     } catch (error) {
+      clientLog.add('warning', 'SSH 自动重连失败', reason(error));
       return { kind: 'unavailable', settings, message: '自动重连未完成。' + error.message };
     }
     sshProfile = profile.ssh;
@@ -261,13 +279,30 @@ function registerHandlers() {
     if (backend.uploading) throw new Error('已有视频正在上传。');
     backend.uploading = true;
     backend.processingUpload = false;
+    const file = backend.selected;
+    const extension = path.extname(file.name).slice(1).toUpperCase();
+    const upload = { id: randomUUID().replaceAll('-', ''), extension: /^[A-Z0-9]{1,10}$/.test(extension) ? extension : '',
+      size: file.size, stage: 'hashing', percent: 0 };
+    backend.activeUpload = upload;
+    clientLog.add('info', '开始上传视频', uploadDetail(upload));
     try {
-      const data = await backend.operate('upload', backend.selected, percent => {
-        if (percent === 'processing') backend.processingUpload = true;
+      const data = await backend.operate('upload', { ...file, uploadId: upload.id }, percent => {
+        if (percent === 'processing') {
+          backend.processingUpload = true;
+          upload.stage = 'processing';
+        } else {
+          upload.percent = percent;
+          upload.stage = percent === 100 ? 'sent' : 'transfer';
+        }
         if (backend === connection.backend && !window.isDestroyed()) window.webContents.send('streambridge:progress', percent);
       });
       backend.selected = null;
+      if (data.kind === 'uploaded') logUpload(backend, 'success', '素材已入库');
+      else if (data.kind === 'login-required') logUpload(backend, 'warning', '素材未确认入库', { code: 'LOGIN_REQUIRED' });
       return backend === connection.backend ? data : {kind:'disconnected'};
+    } catch (error) {
+      logUpload(backend, 'error', '素材上传失败', error);
+      throw error;
     } finally {
       backend.uploading = false;
       backend.processingUpload = false;
@@ -308,6 +343,7 @@ function registerHandlers() {
       profile = { auth: input?.auth, password: secret(input?.password) };
     }
     const response = await connection.connect(input, await sshCredential(profile));
+    if (response.kind === 'changed') clientLog.add('warning', 'SSH 主机指纹与已保存记录不一致');
     sshProfile = ['connected', 'untrusted'].includes(response.kind) ? profile : null;
     return response;
   });
@@ -345,6 +381,7 @@ function registerHandlers() {
   }));
   handler('snapshot', filter => withBackend(backend => backend.snapshot(filter)));
   handler('disconnect', () => {
+    logUpload(connection.backend, 'warning', '已断开连接，素材未确认入库', { code: 'MANUAL' });
     sshProfile = null;
     return connection.disconnect();
   });
@@ -357,6 +394,10 @@ app.whenReady().then(async () => {
   }
   const data = app.getPath('userData');
   await fs.mkdir(data, { recursive: true });
+  clientLog = new ClientLog(path.join(data, 'client-log.json'), () => {
+    if (window && !window.isDestroyed()) window.webContents.send('streambridge:client-log-changed');
+  });
+  await clientLog.load();
   const preferredClose = await fs.readFile(path.join(data, 'close-preference'), 'utf8').catch(() => '');
   if (['background', 'exit'].includes(preferredClose)) closePreference = preferredClose;
   const rendererSession = session.fromPartition('streambridge-local');
@@ -405,7 +446,9 @@ app.whenReady().then(async () => {
       }
     }
   });
-  connection = new Connection(path.join(data, 'trusted-hosts.json'), () => {
+  connection = new Connection(path.join(data, 'trusted-hosts.json'), (backend, code) => {
+    logUpload(backend, 'error', '上传连接中断，素材未确认入库', { code });
+    clientLog.add('warning', 'SSH 连接意外断开', reason({ code }));
     if (!window?.isDestroyed()) window?.webContents.send('streambridge:closed');
   });
   registerHandlers();
@@ -415,8 +458,13 @@ app.whenReady().then(async () => {
   app.quit();
 });
 
-app.on('before-quit', () => {
+app.on('before-quit', event => {
   updateDownload?.abort();
+  if (exiting || !clientLog) return;
+  event.preventDefault();
+  exiting = true;
+  logUpload(connection?.backend, 'warning', '已退出应用，素材未确认入库', { code: 'EXIT' });
   connection?.disconnect();
+  void clientLog.pending.finally(() => app.quit());
 });
 app.on('window-all-closed', () => app.quit());

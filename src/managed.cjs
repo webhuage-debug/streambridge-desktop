@@ -68,9 +68,15 @@ async function deployment(backend, input) {
 }
 
 async function media(file, progress) {
-  if (!file?.size || file.size > 16 * 1024 ** 3) throw new Error('文件应大于 0 且不超过 16 GiB。');
+  if (!file?.size || file.size > 16 * 1024 ** 3) {
+    throw Object.assign(new Error('文件应大于 0 且不超过 16 GiB。'), { code: 'UPLOAD_SIZE' });
+  }
   const hash = createHash('sha256');
-  for await (const data of fs.createReadStream(file.path)) hash.update(data);
+  try {
+    for await (const data of fs.createReadStream(file.path)) hash.update(data);
+  } catch {
+    throw Object.assign(new Error('无法读取待上传的视频。'), { code: 'LOCAL_READ' });
+  }
   const digest = hash.digest('hex');
   async function* chunks() {
     let sent = 0;
@@ -82,18 +88,19 @@ async function media(file, progress) {
       if (previous !== percent) progress(percent);
       previous = percent;
     }
-    if (sent !== file.size) throw new Error('文件大小发生变化。');
+    if (sent !== file.size) throw Object.assign(new Error('文件大小发生变化。'), { code: 'UPLOAD_CHANGED' });
   }
-  return { stream:Readable.from(chunks()), length:file.size, digest, filename:encodeURIComponent(file.name), mediaImport:file.mediaImport };
+  return { stream:Readable.from(chunks()), length:file.size, digest, filename:encodeURIComponent(file.name), mediaImport:file.mediaImport, uploadId:file.uploadId };
 }
 
 function decode(response) {
   if (response.status === 401) return { kind:'login-required' };
-  if (response.status === 413) throw new Error('上传文件过大。');
+  if (response.status === 413) throw Object.assign(new Error('上传文件过大。'), { status: 413 });
   let data;
   try { data = JSON.parse(response.text); } catch { /* not a compatible response */ }
   if (response.status !== 200 || data?.ok !== true) {
-    throw new Error(String(data?.message || '后台操作失败，请检查服务器状态。').slice(0,160));
+    throw Object.assign(new Error(String(data?.message || '后台操作失败，请检查服务器状态。').slice(0,160)),
+      { status: response.status, code: typeof data?.uploadFailure === 'string' ? data.uploadFailure : undefined });
   }
   return data;
 }
@@ -119,7 +126,9 @@ async function managedAction(backend, action, input, progress) {
   } else throw new Error('未知操作。');
   let data = decode(await backend.request('/v1/' + route, body));
   if (action === 'upload' && data.importId && body.mediaImport) {
-    if (!/^[a-f0-9]{32}$/.test(data.importId)) throw new Error('服务器返回的转码编号无效。');
+    if (!/^[a-f0-9]{32}$/.test(data.importId)) {
+      throw Object.assign(new Error('服务器返回的转码编号无效。'), { code:'UPLOAD_RESPONSE' });
+    }
     const route = '/v1/media/import/' + data.importId;
     progress('processing');
     do {
@@ -138,7 +147,9 @@ async function managedAction(backend, action, input, progress) {
     return { kind:'login-required' };
   }
   if (action === 'upload') {
-    if ((data.sourceDigest ?? data.digest) !== body.digest) throw new Error('上传后摘要校验失败。');
+    if ((data.sourceDigest ?? data.digest) !== body.digest) {
+      throw Object.assign(new Error('上传后摘要校验失败。'), { code: 'UPLOAD_DIGEST' });
+    }
     return { kind:'uploaded', id:data.id, name:data.name };
   }
   return { kind:'ok' };
