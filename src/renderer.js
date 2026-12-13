@@ -223,7 +223,8 @@ async function refresh() {
   try {
     data = await result(api.snapshot(filters()));
   } catch (error) {
-    if (generation === connectionGeneration && lastSnapshot) {
+    if (generation !== connectionGeneration) return;
+    if (lastSnapshot) {
       $('sync-time').textContent = '同步失败 · 以下为历史记录 · ' + new Date(lastSnapshot.syncedAt).toLocaleTimeString('zh-CN');
       if (lastSnapshot.workspace?.managed) {
         lastSnapshot.workspace.online = false;
@@ -341,9 +342,9 @@ document.querySelectorAll('[data-disconnect]').forEach(button => {
     disconnected();
   }));
 });
-api.onClosed(() => {
+api.onClosed(detail => {
   disconnected();
-  message('SSH 连接已断开，可以重新连接 VPS。');
+  message(`${detail || 'SSH 连接已断开'}。可以重新连接 VPS。`);
 });
 function refreshInterval() {
   clearInterval(syncTimer);

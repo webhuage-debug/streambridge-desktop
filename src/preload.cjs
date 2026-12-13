@@ -41,6 +41,6 @@ contextBridge.exposeInMainWorld('streamBridge', {
   snapshot: filter => ipcRenderer.invoke('streambridge:snapshot', filter),
   disconnect: () => ipcRenderer.invoke('streambridge:disconnect'),
   onClosed(callback) {
-    ipcRenderer.on('streambridge:closed', () => callback());
+    ipcRenderer.on('streambridge:closed', (_event, detail) => callback(detail));
   }
 });

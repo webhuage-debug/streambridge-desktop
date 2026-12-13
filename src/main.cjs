@@ -113,6 +113,9 @@ async function withBackend(fn) {
     const data = await fn(backend);
     if (backend !== connection.backend) return { kind: 'disconnected' };
     return data;
+  } catch (error) {
+    if (backend !== connection.backend) return { kind: 'disconnected' };
+    throw error;
   } finally {
     panelBusy = false;
   }
@@ -443,8 +446,9 @@ app.whenReady().then(async () => {
   });
   connection = new Connection(path.join(data, 'trusted-hosts.json'), (backend, code) => {
     logUpload(backend, 'error', '上传连接中断，素材未确认入库', { code });
-    clientLog.add('warning', 'SSH 连接意外断开', reason({ code }));
-    if (!window?.isDestroyed()) window?.webContents.send('streambridge:closed');
+    const detail = reason({ code });
+    clientLog.add('warning', 'SSH 连接意外断开', detail);
+    if (!window?.isDestroyed()) window?.webContents.send('streambridge:closed', detail);
   });
   registerHandlers();
   await window.loadFile(page);
