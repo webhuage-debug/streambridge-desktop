@@ -8,6 +8,7 @@ const { access, chmod, mkdtemp, rename, rm } = require('node:fs/promises');
 const { Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const path = require('node:path');
+const { MAX_DELTA, rebuildInstaller } = require('./update-delta.cjs');
 
 const repo = 'webhuage-debug/streambridge-desktop';
 const endpoint = 'repos/' + repo + '/releases/latest';
@@ -61,16 +62,23 @@ function updateAsset(tag, assets, platform = process.platform, arch = process.ar
   const target = targets[`${platform}-${arch}`];
   if (!target || typeof tag !== 'string' || !stableTag.test(tag) || !Array.isArray(assets)) return null;
   const name = `StreamBridge-${tag.slice(1)}-${target}`;
-  const asset = assets.find(entry => entry?.name === name);
+  return verifiedAsset(tag, name, assets, 512 * 1024 * 1024);
+}
+
+function verifiedAsset(tag, name, assets, limit) {
+  const asset = assets?.find(entry => entry?.name === name);
   const sha256 = /^sha256:([a-f0-9]{64})$/.exec(asset?.digest);
-  if (asset?.state !== 'uploaded' || !sha256 || !Number.isSafeInteger(asset.size) || asset.size <= 0 || asset.size > 512 * 1024 * 1024) return null;
+  if (asset?.state !== 'uploaded' || !sha256 || !Number.isSafeInteger(asset.size) || asset.size <= 0 || asset.size > limit) return null;
   return { tag, name, size: asset.size, sha256: sha256[1] };
 }
 
 function inspectedRelease(current, release, cli) {
   const info = toUpdateInfo(current, release);
   const asset = info.status === 'available' && updateAsset(info.tag, release.assets);
-  return { ...info, asset: asset ? { ...asset, cli } : null };
+  if (!asset) return { ...info, asset: null };
+  const delta = asset.name.endsWith('-win-x64.exe') ? verifiedAsset(info.tag,
+    `${asset.name.slice(0,-4)}-from-${current}.delta.gz`, release.assets, MAX_DELTA) : null;
+  return { ...info, asset: { ...asset, cli, delta: delta && { ...delta, cli } } };
 }
 
 async function checkLatest(current) {
@@ -124,6 +132,7 @@ async function writeVerifiedPackage(source, destination, asset, onProgress, sign
   let received = 0;
   let lastPercent = -1;
   let lastReport = 0;
+  const start = Date.now();
   const meter = new Transform({
     transform(chunk, _encoding, callback) {
       received += chunk.length;
@@ -135,7 +144,9 @@ async function writeVerifiedPackage(source, destination, asset, onProgress, sign
       if (percent !== lastPercent || now - lastReport >= 1000) {
         lastPercent = percent;
         lastReport = now;
-        onProgress({ phase: percent === 100 ? 'verifying' : 'downloading', percent, received, total: asset.size });
+        const secs = (now - start) / 1000;
+        const speed = secs >= 2 ? Math.round(received / secs) : 0;
+        onProgress({ phase: percent === 100 ? 'verifying' : 'downloading', percent, received, total: asset.size, speed });
       }
       callback(null, chunk);
     },
@@ -146,7 +157,7 @@ async function writeVerifiedPackage(source, destination, asset, onProgress, sign
   }
 }
 
-async function downloadUpdate(asset, temp, onProgress, abortSignal) {
+async function downloadFile(asset, temp, onProgress, abortSignal) {
   const stalled = new AbortController();
   const signal = AbortSignal.any([abortSignal, stalled.signal]);
   const directory = await mkdtemp(path.join(temp, 'streambridge-update-'));
@@ -173,6 +184,25 @@ async function downloadUpdate(asset, temp, onProgress, abortSignal) {
   } finally {
     clearTimeout(timeout);
   }
+}
+
+async function downloadUpdate(asset, temp, onProgress, signal, cachedInstaller) {
+  if (asset.delta && cachedInstaller && await access(cachedInstaller).then(() => true, () => false)) {
+    let delta;
+    try {
+      delta = await downloadFile(asset.delta, temp, progress => onProgress({ ...progress, delta: true }), signal);
+      onProgress({ phase: 'rebuilding', percent: 100, received: asset.delta.size, total: asset.delta.size, delta: true });
+      const file = path.join(delta.directory, asset.name);
+      await writeVerifiedPackage(rebuildInstaller(cachedInstaller, delta.file, asset.size, signal), file, asset, () => {}, signal);
+      await rm(delta.file, { force: true });
+      return { directory: delta.directory, file };
+    } catch {
+      if (delta) await rm(delta.directory, { recursive: true, force: true }).catch(() => {});
+      signal.throwIfAborted();
+      onProgress({ phase: 'fallback', percent: 0, received: 0, total: asset.size });
+    }
+  }
+  return downloadFile(asset, temp, onProgress, signal);
 }
 
 module.exports = { checkLatest, downloadUpdate, toUpdateInfo, updateAsset, writeVerifiedPackage };

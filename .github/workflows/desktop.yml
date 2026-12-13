@@ -73,6 +73,22 @@ jobs:
         run: npm run package -- ${{ matrix.target }}
       - name: Validate installer and write checksum
         run: node scripts/check-package.cjs ${{ matrix.extension }}
+      - name: Prepare Windows delta from the current release
+        if: github.ref_type == 'tag' && matrix.extension == 'exe'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        shell: pwsh
+        run: |
+          $previous = gh release view --repo $env:GITHUB_REPOSITORY --json tagName --jq '.tagName'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($previous -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$' -or $previous -eq $env:TAG) { exit 0 }
+          $base = 'StreamBridge-' + $previous.Substring(1) + '-win-x64.exe'
+          gh release download $previous --repo $env:GITHUB_REPOSITORY --pattern $base --dir previous
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $target = 'StreamBridge-' + $env:TAG.Substring(1) + '-win-x64.exe'
+          node scripts/make-update-delta.cjs "previous/$base" "dist/$target"
       - name: Upload installer
         uses: actions/upload-artifact@v7
         with:
@@ -80,6 +96,7 @@ jobs:
           path: |
             dist/*.${{ matrix.extension }}
             dist/*.${{ matrix.extension }}.sha256
+            dist/*.delta.gz
           if-no-files-found: error
           retention-days: 30
 
@@ -109,7 +126,8 @@ jobs:
         run: |
           set -euo pipefail
           files=(*)
-          test "${#files[@]}" -eq 8
+          test "${#files[@]}" -ge 8
+          test "${#files[@]}" -le 9
           for suffix in win-x64.exe mac-arm64.dmg mac-x64.dmg linux-x86_64.AppImage; do
             file="StreamBridge-${TAG#v}-$suffix"
             sha256sum "$file" | diff - "$file.sha256"

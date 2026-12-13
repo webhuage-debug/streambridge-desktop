@@ -7,7 +7,8 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { Readable } = require('node:stream');
-const { checkLatest, toUpdateInfo, updateAsset, writeVerifiedPackage } = require('../src/updates.cjs');
+const { gzipSync } = require('node:zlib');
+const { checkLatest, downloadUpdate, toUpdateInfo, updateAsset, writeVerifiedPackage } = require('../src/updates.cjs');
 
 const release = (tag, extra) => ({ tag_name: tag, draft: false, prerelease: false, ...extra });
 
@@ -53,10 +54,42 @@ test('installer download reports progress and rejects altered or truncated conte
   await writeVerifiedPackage(source('abc', 'def'), output, asset, record);
   assert.equal(await fs.readFile(output, 'utf8'), 'abcdef');
   assert.deepEqual(progress, [
-    { phase: 'downloading', percent: 50, received: 3, total: 6 },
-    { phase: 'verifying', percent: 100, received: 6, total: 6 },
+    { phase: 'downloading', percent: 50, received: 3, total: 6, speed: 0 },
+    { phase: 'verifying', percent: 100, received: 6, total: 6, speed: 0 },
   ]);
   await assert.rejects(writeVerifiedPackage(source('abcdEf'), path.join(temp, 'changed'), asset, record), /校验失败/);
   await assert.rejects(writeVerifiedPackage(source('abcd'), path.join(temp, 'short'), asset, record), /校验失败/);
   await assert.rejects(writeVerifiedPackage(source('abcdefg'), path.join(temp, 'long'), asset, record), /大小/);
+});
+
+test('uses a verified Windows delta when the cached installer matches and otherwise downloads the full installer', async t => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'streambridge-test-delta-'));
+  t.after(() => fs.rm(temp, { recursive: true, force: true }));
+  const base = Buffer.from('old installer body');
+  const target = Buffer.from('new installer body');
+  const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+  const delta = gzipSync(JSON.stringify({ baseSize: base.length, baseSha256: hash(base),
+    parts: [Buffer.from('new').toString('base64'), [3, base.length - 3]] }));
+  const file = path.join(temp, 'installer.exe');
+  await fs.writeFile(file, base);
+  const name = 'StreamBridge-0.3.12-win-x64';
+  const asset = { name: name + '.exe', tag: 'v0.3.12', size: target.length, sha256: hash(target),
+    delta: { name: name + '-from-0.3.11.delta.gz', tag: 'v0.3.12', size: delta.length, sha256: hash(delta) } };
+  const downloads = [];
+  t.mock.method(global, 'fetch', async url => {
+    downloads.push(path.posix.basename(url));
+    return new Response(url.endsWith('.gz') ? delta : target);
+  });
+  const phases = [];
+  const record = progress => phases.push(progress.phase);
+  const signal = new AbortController().signal;
+  const patched = await downloadUpdate(asset, temp, record, signal, file);
+  assert.deepEqual(await fs.readFile(patched.file), target);
+  assert.deepEqual(downloads, [asset.delta.name]);
+  assert(phases.includes('rebuilding'));
+  await fs.writeFile(file, Buffer.from('bad installer body'));
+  const fallback = await downloadUpdate(asset, temp, record, signal, file);
+  assert.deepEqual(await fs.readFile(fallback.file), target);
+  assert.deepEqual(downloads.slice(1), [asset.delta.name, asset.name]);
+  assert(phases.includes('fallback'));
 });

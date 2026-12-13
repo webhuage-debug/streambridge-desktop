@@ -711,18 +711,23 @@ async function checkUpdate() {
   updateButton.disabled = false;
 }
 
-function showUpdateProgress(percent, received, total) {
+function showUpdateProgress(percent, received, total, speed) {
   updateProgress.style.setProperty('--download-angle', `${percent * 3.6}deg`);
   updateProgress.setAttribute('aria-valuenow', percent);
   $('update-percent').textContent = percent + '%';
   const mb = bytes => (bytes / 1024 ** 2).toFixed(1);
-  $('update-bytes').textContent = total ? `${mb(received)} / ${mb(total)} MB` : '';
+  const sizes = total ? `${mb(received)} / ${mb(total)} MiB` : '';
+  const rate = percent < 100 && speed ? ` · ${Math.round(speed / 1024)} KiB/s` : '';
+  $('update-bytes').textContent = sizes + rate;
 }
 
-api.onUpdateProgress(({ phase, percent, received, total }) => {
+api.onUpdateProgress(({ phase, percent, received, total, speed, delta }) => {
   if (!updateBusy) return;
-  showUpdateProgress(percent, received, total);
-  if (phase === 'verifying') updateStatus.textContent = '下载完成，正在校验安装包…';
+  showUpdateProgress(percent, received, total, speed);
+  if (phase === 'fallback') updateStatus.textContent = '差分更新无法应用，正在下载完整安装包…';
+  else if (phase === 'rebuilding') updateStatus.textContent = '差分包已下载，正在合成并校验安装包…';
+  else if (phase === 'verifying') updateStatus.textContent = delta ? '正在校验差分包…' : '下载完成，正在校验安装包…';
+  else if (delta) updateStatus.textContent = '正在下载 ' + releaseTag + ' 的差分包…';
 });
 
 updateButton.onclick = async () => {
@@ -736,6 +741,11 @@ updateButton.onclick = async () => {
       updateStatus.textContent = '正在打开安装包…';
       const response = await result(api.installUpdate(releaseTag));
       if (response?.message) updateStatus.textContent = response.message;
+      if (response?.retry) {
+        readyUpdateTag = undefined;
+        updateTransfer.hidden = true;
+        updateButton.textContent = '重试下载 ' + releaseTag;
+      }
       return;
     }
     showUpdateProgress(0);

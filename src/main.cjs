@@ -10,6 +10,7 @@ const { Connection } = require('./connection.cjs');
 const { extensions } = require('./workspace.cjs');
 const { deployment } = require('./managed.cjs');
 const { checkLatest, downloadUpdate } = require('./updates.cjs');
+const { installerHash } = require('./update-delta.cjs');
 const { SavedLogin } = require('./saved-login.cjs');
 const { checkMediaCodec } = require('./media-check.cjs');
 const { installCloseActions } = require('./window-close.cjs');
@@ -169,13 +170,16 @@ function registerHandlers() {
     try {
       const folder = app.getPath(process.platform === 'linux' ? 'downloads' : 'temp');
       await fs.mkdir(folder, { recursive: true });
+      const local = process.env.LOCALAPPDATA;
+      const cachedInstaller = process.platform === 'win32' && local && path.isAbsolute(local) ?
+        path.join(local, 'streambridge-desktop-updater', 'installer.exe') : null;
       const saved = await downloadUpdate(asset, folder, progress => {
         if (!window.isDestroyed()) window.webContents.send('streambridge:update-progress', progress);
-      }, updateDownload.signal);
+      }, updateDownload.signal, cachedInstaller);
       if (downloadedUpdate && process.platform !== 'linux') {
         await fs.rm(downloadedUpdate.directory, { recursive: true, force: true }).catch(() => {});
       }
-      downloadedUpdate = { ...saved, tag };
+      downloadedUpdate = { ...saved, tag, sha256: asset.sha256 };
     } finally {
       updateDownload = null;
     }
@@ -198,6 +202,12 @@ function registerHandlers() {
     }
     startingInstaller = true;
     try {
+      if (await installerHash(file).catch(() => '') !== downloadedUpdate.sha256) {
+        const invalid = downloadedUpdate;
+        downloadedUpdate = null;
+        await fs.rm(invalid.directory, { recursive: true, force: true }).catch(() => {});
+        throw new Error('安装包已变化，请重新下载。');
+      }
       const installer = spawn(file, [], { detached: true, stdio: 'ignore' });
       await new Promise((resolve, reject) => {
         installer.once('spawn', resolve);
@@ -205,8 +215,9 @@ function registerHandlers() {
       });
       installer.unref();
       app.quit();
-    } catch {
+    } catch (error) {
       startingInstaller = false;
+      if (!downloadedUpdate) return { retry: true, message: error.message };
       throw new Error('无法启动安装程序，请重试。');
     }
   });
