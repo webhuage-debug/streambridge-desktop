@@ -5,6 +5,11 @@ on:
     branches: [main]
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing version to verify and complete on Releases
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -17,7 +22,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - name: Verify the application matches the requested tag
+        if: inputs.release_tag != ''
+        env:
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git diff --exit-code "refs/tags/$TAG" HEAD -- src package.json package-lock.json electron-builder.yml
       - name: Deploy and reconnect on disposable runner
         run: sudo env SB_EPHEMERAL_RUNNER=1 python3 scripts/verify-deployment.py
       - name: Test isolated RTMP outputs and recovery
@@ -61,8 +75,10 @@ jobs:
           node-version: 24
           cache: npm
       - name: Check release version
-        if: github.ref_type == 'tag'
-        run: node -e "if (process.env.GITHUB_REF_NAME !== 'v' + require('./package.json').version) throw Error('Tag and package.json version differ')"
+        if: github.ref_type == 'tag' || inputs.release_tag != ''
+        env:
+          TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: node -e "if (process.env.TAG !== 'v' + require('./package.json').version) throw Error('Tag and package.json version differ')"
       - name: Install locked dependencies
         run: npm ci --omit=optional
       - name: Run tests
@@ -102,14 +118,14 @@ jobs:
 
   release:
     name: Publish and verify desktop release
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
     needs: [package, runtime]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write
     env:
-      TAG: ${{ github.ref_name }}
+      TAG: ${{ inputs.release_tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v7
         with:
