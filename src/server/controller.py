@@ -32,6 +32,7 @@ MEDIA_LIMIT = 16 * 1024**3
 DISK_RESERVE = 512 * 1024**2
 MEDIA_FORMATS = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,flv,mpegts,mpeg,mpegvideo,asf,ogg"
 BUSY_OUTPUT = "wanted=1 OR state IN ('starting','running','stopping')"
+VISIBLE_MEDIA = "id NOT IN (SELECT media FROM removed_media UNION ALL SELECT media FROM playlist_media)"
 
 
 def bad(message, code=400):
@@ -47,6 +48,17 @@ def ensure_controller_schema():
                     digest TEXT PRIMARY KEY, size INTEGER NOT NULL, name TEXT NOT NULL,
                     media INTEGER REFERENCES media(id))""")
                 c.execute("CREATE TABLE IF NOT EXISTS deleted_jobs (job INTEGER PRIMARY KEY REFERENCES jobs(id))")
+                c.execute("CREATE TABLE IF NOT EXISTS removed_media (media INTEGER PRIMARY KEY REFERENCES media(id))")
+                c.execute("CREATE TABLE IF NOT EXISTS media_cleanup (digest TEXT PRIMARY KEY)")
+                c.execute("CREATE TABLE IF NOT EXISTS playlist_media (media INTEGER PRIMARY KEY REFERENCES media(id))")
+                c.execute("""CREATE TABLE IF NOT EXISTS playlists (job INTEGER PRIMARY KEY REFERENCES jobs(id),
+                    state TEXT NOT NULL, message TEXT NOT NULL DEFAULT '')""")
+                c.execute("""CREATE TABLE IF NOT EXISTS playlist_items (job INTEGER REFERENCES playlists(job),
+                    position INTEGER NOT NULL, media INTEGER NOT NULL REFERENCES media(id), PRIMARY KEY(job,position))""")
+                c.execute("UPDATE playlists SET state='failed',message='管理服务重启，请重新创建任务。' WHERE state='preparing'")
+            for folder in ROOT.glob("playlist-build-*"):
+                if re.fullmatch(r"playlist-build-[0-9a-f]{32}", folder.name) and folder.is_dir() and not folder.is_symlink():
+                    shutil.rmtree(folder, ignore_errors=True)
             schema_ready = True
 
 
@@ -172,15 +184,35 @@ def history(c):
 @app.get("/v1/snapshot")
 def status():
     ensure_controller_schema()
+    cleanup_media()
     with db() as c:
         workspace = snapshot(c)
         deleted = {str(row[0]) for row in c.execute("SELECT job FROM deleted_jobs")}
         busy = {str(row[0]) for row in c.execute(f"SELECT DISTINCT job FROM outputs WHERE {BUSY_OUTPUT}")}
-        workspace["tasks"] = [dict(task, canDelete=task["id"] not in busy)
+        playlists = {str(row[0]): dict(state=row[1], message=row[2], names=[])
+                     for row in c.execute("SELECT job,state,message FROM playlists")}
+        for row in c.execute("""SELECT i.job,m.name FROM playlist_items i JOIN media m ON i.media=m.id
+                                ORDER BY i.job,i.position"""):
+            playlists[str(row[0])]["names"].append(row[1])
+        workspace["tasks"] = [dict(task, playlist=playlists.get(task["id"]), canDelete=task["id"] not in busy
+                                  and playlists.get(task["id"], {}).get("state") != "preparing")
                               for task in workspace["tasks"] if task["id"] not in deleted]
+        original_digests = {row[0] for row in c.execute("SELECT digest FROM media_originals")}
+        references = {}
+        for row in c.execute("""SELECT j.media,j.id,j.name FROM jobs j WHERE j.id NOT IN (SELECT job FROM deleted_jobs)
+                                UNION SELECT i.media,j.id,j.name FROM playlist_items i JOIN jobs j ON i.job=j.id
+                                WHERE j.id NOT IN (SELECT job FROM deleted_jobs)"""):
+            references.setdefault(str(row[0]), []).append(dict(id=str(row[1]),name=row[2]))
+        visible = {str(row[0]) for row in c.execute(f"SELECT id FROM media WHERE {VISIBLE_MEDIA}")}
+        workspace["assets"] = [dict(asset, usedBy=references.get(asset["id"], []),
+                                     keepsOriginal=asset["digest"] in original_digests)
+                               for asset in workspace["assets"] if asset["id"] in visible]
+        asset_digests = {row[0] for row in c.execute("SELECT digest FROM media WHERE id NOT IN (SELECT media FROM removed_media)")}
         workspace["originals"] = [dict(digest=row["digest"], size=row["size"], name=row["name"],
-                                       assetId=str(row["media"]) if row["media"] is not None else None)
+                                       assetId=str(row["media"]) if row["media"] is not None else None,
+                                       keepsAsset=row["digest"] in asset_digests)
                                   for row in c.execute("SELECT digest,size,name,media FROM media_originals ORDER BY rowid DESC")]
+        workspace["mediaManagement"] = True
         user = c.execute("SELECT instance,totp IS NOT NULL FROM account").fetchone()
         events = history(c)
     resources = dict(cpu=psutil.cpu_percent(), memory=psutil.virtual_memory().percent,
@@ -216,7 +248,7 @@ def target():
 
 def create_job(c, name, asset, targets, loop, recover):
     ids = list(dict.fromkeys(targets))
-    if not 1 <= len(ids) <= 4 or not c.execute("SELECT 1 FROM media WHERE id=?", (asset,)).fetchone():
+    if not 1 <= len(ids) <= 4 or not c.execute(f"SELECT 1 FROM media WHERE id=? AND {VISIBLE_MEDIA}", (asset,)).fetchone():
         raise ValueError()
     job = c.execute("INSERT INTO jobs(name,media,loop,recover) VALUES(?,?,?,?)",
                     (name, asset, loop, loop and recover)).lastrowid
@@ -228,9 +260,18 @@ def create_job(c, name, asset, targets, loop, recover):
 
 @app.post("/v1/job")
 def new_job():
+    ensure_controller_schema()
+    name = field("name")
+    assets = request.form.getlist("asset")
+    targets = request.form.getlist("target")
+    loop = request.form.get("loop") == "on"
+    recover = request.form.get("recover") == "on"
+    if not assets:
+        return bad("请选择视频素材。")
+    if len(assets) > 1:
+        return create_playlist(name, assets, targets, loop, recover)
     with db(True) as c:
-        create_job(c, field("name"), field("asset"), request.form.getlist("target"),
-                   request.form.get("loop") == "on", request.form.get("recover") == "on")
+        create_job(c, name, assets[0], targets, loop, recover)
     return jsonify(ok=True)
 
 
@@ -243,6 +284,9 @@ def operate():
             revision, command = field("revision"), field("command")
             if c.execute("SELECT 1 FROM deleted_jobs WHERE job=?", (job,)).fetchone():
                 raise ValueError("任务已删除，请刷新列表。")
+            playlist = c.execute("SELECT state FROM playlists WHERE job=?", (job,)).fetchone()
+            if playlist and (playlist[0] == "preparing" or command == "start" and playlist[0] != "ready"):
+                raise ValueError("任务的片单还未准备就绪。")
             if command == "delete":
                 current = c.execute("SELECT revision FROM jobs WHERE id=?", (job,)).fetchone()
                 if not current or str(current[0]) != revision:
@@ -250,20 +294,101 @@ def operate():
                 if c.execute(f"SELECT 1 FROM outputs WHERE job=? AND ({BUSY_OUTPUT})", (job,)).fetchone():
                     raise ValueError("任务仍在运行或停止中，请先停止推流并等待结束。")
                 c.execute("INSERT INTO deleted_jobs(job) VALUES(?)", (job,))
+                renditions = c.execute("""SELECT m.id,m.digest FROM jobs j JOIN media m ON j.media=m.id
+                    JOIN playlist_media p ON p.media=m.id WHERE j.id=?""", (job,)).fetchone()
+                if renditions and not media_in_use(c, renditions[0]):
+                    retire_media(c, renditions[0], renditions[1])
                 audit(c, "已从列表删除任务", "warning", job)
             else:
                 control(c, job, revision, command)
         except ValueError as exc:
             return bad(str(exc) if str(exc).startswith(("任务","执行","无效")) else "任务参数错误。", 409)
+    if command == "delete":
+        cleanup_media()
     return jsonify(ok=True)
 
 
-def register(c, file, digest, name):
+def register(c, file, digest, name, playlist=False):
     size = file.stat().st_size
     if file != ROOT / digest:
         os.replace(file, ROOT / digest)
-    c.execute("INSERT OR IGNORE INTO media(name,digest,size) VALUES(?,?,?)", (name, digest, size))
-    return c.execute("SELECT id FROM media WHERE digest=?", (digest,)).fetchone()[0]
+    inserted = c.execute("INSERT OR IGNORE INTO media(name,digest,size) VALUES(?,?,?)", (name, digest, size)).rowcount
+    ident = c.execute("SELECT id FROM media WHERE digest=?", (digest,)).fetchone()[0]
+    restored = c.execute("DELETE FROM removed_media WHERE media=?", (ident,)).rowcount
+    if playlist and (inserted or restored):
+        c.execute("INSERT OR IGNORE INTO playlist_media VALUES(?)", (ident,))
+    if not playlist:
+        c.execute("DELETE FROM playlist_media WHERE media=?", (ident,))
+    return ident
+
+
+def media_in_use(c, ident):
+    return c.execute("""SELECT 1 FROM jobs j WHERE j.id NOT IN (SELECT job FROM deleted_jobs)
+                        AND (j.media=? OR EXISTS (SELECT 1 FROM playlist_items i WHERE i.job=j.id AND i.media=?))
+                        LIMIT 1""", (ident, ident)).fetchone() is not None
+
+
+def retire_media(c, ident, digest):
+    c.execute("INSERT OR IGNORE INTO removed_media VALUES(?)", (ident,))
+    c.execute("UPDATE media_originals SET media=NULL WHERE media=?", (ident,))
+    c.execute("INSERT OR IGNORE INTO media_cleanup VALUES(?)", (digest,))
+
+
+def cleanup_media():
+    if not upload_lock.acquire(False):
+        return False
+    try:
+        with db() as c:
+            pending = c.execute("SELECT digest FROM media_cleanup LIMIT 50").fetchall()
+        if not pending:
+            return True
+        completed = []
+        with db(True) as c:
+            for (digest,) in pending:
+                shared = c.execute("""SELECT 1 FROM media_originals WHERE digest=? UNION ALL
+                    SELECT 1 FROM media WHERE digest=? AND id NOT IN (SELECT media FROM removed_media) LIMIT 1""",
+                                   (digest, digest)).fetchone()
+                if not shared:
+                    try:
+                        (ROOT / digest).unlink(missing_ok=True)
+                    except OSError:
+                        continue
+                completed.append((digest,))
+            c.executemany("DELETE FROM media_cleanup WHERE digest=?", completed)
+        return len(completed) == len(pending)
+    finally:
+        upload_lock.release()
+
+
+@app.post("/v1/media/delete")
+def delete_media():
+    ensure_controller_schema()
+    kind, digest = field("kind"), field("digest")
+    if kind not in {"asset", "original"} or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        return bad("请检查素材标识。")
+    if not upload_lock.acquire(False):
+        return bad("VPS 正在上传或处理素材，请稍后再删除。", 409)
+    try:
+        with db(True) as c:
+            if kind == "asset":
+                asset = c.execute(f"SELECT id FROM media WHERE digest=? AND {VISIBLE_MEDIA}", (digest,)).fetchone()
+                if not asset:
+                    return bad("素材已变化，请刷新素材库。", 409)
+                if media_in_use(c, asset[0]):
+                    return bad("仍有任务引用此素材。请先停止并删除对应任务。", 409)
+                retire_media(c, asset[0], digest)
+                audit(c, "已删除推流素材", "warning")
+            else:
+                if not c.execute("DELETE FROM media_originals WHERE digest=?", (digest,)).rowcount:
+                    return bad("原片已变化，请刷新素材库。", 409)
+                c.execute("INSERT OR IGNORE INTO media_cleanup VALUES(?)", (digest,))
+                audit(c, "已删除已校验原片", "warning")
+    finally:
+        upload_lock.release()
+    cleanup_media()
+    with db() as c:
+        pending = c.execute("SELECT 1 FROM media_cleanup WHERE digest=?", (digest,)).fetchone() is not None
+    return jsonify(ok=True, cleanupPending=pending)
 
 
 @app.post("/v1/rehearse")
@@ -305,6 +430,107 @@ def rehearse():
 def ffmpeg_input(file, formats):
     return [FF, "-nostdin", "-hide_banner", "-protocol_whitelist", "file",
             "-format_whitelist", formats, "-threads", "1", "-i", str(file)]
+
+
+def create_playlist(name, assets, targets, loop, recover):
+    if not upload_lock.acquire(False):
+        return bad("VPS 正在上传或处理素材，请稍后再创建片单。", 409)
+    handed_off = False
+    try:
+        with db(True) as c:
+            sources = []
+            for ident in assets:
+                row = c.execute(f"SELECT id,digest FROM media WHERE id=? AND {VISIBLE_MEDIA}", (ident,)).fetchone()
+                if not row or not (ROOT / row[1]).is_file():
+                    return bad("片单中的素材已变化，请重新选择。", 409)
+                sources.append(row)
+            job = create_job(c, name, sources[0][0], targets, loop, recover)
+            c.execute("INSERT INTO playlists(job,state) VALUES(?,'preparing')", (job,))
+            c.executemany("INSERT INTO playlist_items(job,position,media) VALUES(?,?,?)",
+                          [(job, position, row[0]) for position, row in enumerate(sources)])
+        files = [ROOT / row[1] for row in sources]
+        try:
+            threading.Thread(target=prepare_playlist, args=(job, files), daemon=True).start()
+        except RuntimeError:
+            playlist_failed(job, "无法启动片单处理，请重新创建任务。")
+        else:
+            handed_off = True
+        return jsonify(ok=True)
+    finally:
+        if not handed_off:
+            upload_lock.release()
+
+
+def playlist_failed(job, message):
+    with db(True) as c:
+        c.execute("UPDATE playlists SET state='failed', message=? WHERE job=?", (message, job))
+        audit(c, message, "error", job)
+
+
+def playlist_encode(arguments, file, deadline):
+    budget = min(MEDIA_LIMIT, shutil.disk_usage(ROOT).free - DISK_RESERVE)
+    if budget <= 1024 * 1024:
+        raise ValueError("VPS 磁盘空间不足，无法生成片单。")
+    command = [*arguments, "-fs", str(budget), "-f", "mp4", str(file)]
+    if os.name != "nt":
+        command = ["nice", "-n", "15", *command]
+    subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True,
+                   timeout=max(.1, deadline - time.monotonic()))
+    if file.stat().st_size >= budget - 256 * 1024:
+        raise ValueError("片单超过可用磁盘空间或输出大小上限。")
+
+
+def normalise_clip(source, output, deadline):
+    inputs = ffmpeg_input(source, "mov")
+    probe = subprocess.run([*inputs, "-t", "0", "-map", "0:V:0", "-map", "0:a:0?", "-c", "copy", "-f", "null", "-"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=True,
+                           timeout=max(.1, min(20, deadline-time.monotonic())))
+    has_audio = b"Audio:" in probe.stderr.split(b"Stream mapping:")[0]
+    if not has_audio:
+        inputs += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
+    video = "scale=1280:720:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30"
+    playlist_encode([*inputs, "-v", "error", "-xerror", "-filter_threads", "1", "-map", "0:V:0",
+                     "-map", "0:a:0" if has_audio else "1:a:0", "-vf", video, "-af", "apad", "-shortest",
+                     "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-threads", "1",
+                     "-crf", "23", "-maxrate", "4M", "-bufsize", "8M", "-g", "60", "-bf", "0",
+                     "-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "128k", "-video_track_timescale", "90000",
+                     "-map_metadata", "-1", "-map_chapters", "-1"], output, deadline)
+
+
+def prepare_playlist(job, files):
+    directory = ROOT / ("playlist-build-" + secrets.token_hex(16))
+    try:
+        directory.mkdir()
+        deadline = time.monotonic() + 7200
+        names = []
+        for index, source in enumerate(files):
+            output = directory / f"clip-{index}.mp4"
+            normalise_clip(source, output, deadline)
+            names.append("file " + output.name)
+        manifest = directory / "order.ffconcat"
+        manifest.write_text("ffconcat version 1.0\n" + "\n".join(names) + "\n",encoding="ascii")
+        output = directory / "playlist.mp4"
+        # Align AAC priming across clips before writing a single RTMP-compatible timeline.
+        playlist_encode([FF,"-nostdin","-v","error","-xerror","-protocol_whitelist","file","-f","concat","-safe","1",
+                         "-i",str(manifest),"-map","0:v:0","-map","0:a:0","-c:v","copy",
+                         "-af","aresample=async=1:first_pts=0","-c:a","aac","-b:a","128k"], output, deadline)
+        digest = media_digest(output)
+        with db(True) as c:
+            rendition = register(c, output, digest, "片单推流文件", playlist=True)
+            c.execute("UPDATE jobs SET media=?,revision=revision+1 WHERE id=?", (rendition, job))
+            c.execute("UPDATE playlists SET state='ready' WHERE job=?", (job,))
+            audit(c, "片单已就绪", "success", job)
+    except subprocess.TimeoutExpired:
+        playlist_failed(job, "片单处理超时，请缩短素材后重试。")
+    except subprocess.CalledProcessError:
+        playlist_failed(job, "无法生成片单，请核对每段视频是否可播放。")
+    except ValueError as error:
+        playlist_failed(job, str(error))
+    except (OSError, sqlite3.Error):
+        playlist_failed(job, "无法保存片单，请检查 VPS 磁盘和素材库。")
+    finally:
+        shutil.rmtree(directory, ignore_errors=True)
+        upload_lock.release()
 
 
 def stream_copy_ready(file):

@@ -116,8 +116,12 @@ async function managedAction(backend, action, input, progress) {
     body = await media(input, progress);
   } else if (action === 'add-task') {
     route = 'job';
-    body = new URLSearchParams({name:input.name,asset:input.asset,loop:input.loop,recover:input.recover || 'off'});
+    body = new URLSearchParams({name:input.name,loop:input.loop,recover:input.recover || 'off'});
+    for (const id of input.assets || [input.asset]) body.append('asset', id);
     for (const id of input.targets || []) body.append('target', id);
+  } else if (action === 'delete-media') {
+    route = 'media/delete';
+    body = {kind:input.kind, digest:input.digest};
   } else if (action === 'add-target') {
     route = 'target';
     body = {name:input.name, url:input.url, key:input.key, id:input.id || ''};
@@ -161,6 +165,7 @@ async function managedAction(backend, action, input, progress) {
     }
     return { kind:'uploaded', id:data.id, name:data.name };
   }
+  if (action === 'delete-media') return {kind:'ok', cleanupPending:data.cleanupPending === true};
   return { kind:'ok' };
 }
 

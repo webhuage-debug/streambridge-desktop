@@ -29,6 +29,11 @@ svg { width: 17px; height: 17px; stroke: currentColor; stroke-width: 1.8; fill: 
 .badge.warning { color: var(--error); background: var(--error-bg); }
 button.danger { color: var(--error); }
 button.danger:enabled:hover, dialog button.danger { color: var(--error); background: var(--error-bg); }
+.clip-list { margin: 8px 0 0; padding-inline-start: 24px; }
+.clip-list li { margin-block: 4px; }
+.clip-list li .actions { display: inline-flex; margin-inline-start: 10px; }
+.clip-list button { min-height: 32px; padding: 4px 8px; }
+.playlist-details { flex-basis: 100%; margin: 0; }
 #update-indicator { width: 7px; height: 7px; border-radius: 50%; background: var(--blue); }
 #update-details summary { cursor: pointer; color: var(--blue); width: fit-content; }
 #update-notes { margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -323,7 +323,7 @@ function registerHandlers() {
       throw new Error('VPS 本机的管理服务已响应，但 SSH 转发检查未通过。' + error.message);
     }
   }));
-  for (const action of ['add-task', 'add-target', 'control','rehearse','account']) {
+  for (const action of ['add-task', 'add-target', 'delete-media', 'control','rehearse','account']) {
     handler(action, input => withBackend(backend => backend.operate(action, input)));
   }
   handler('choose-key', async () => {

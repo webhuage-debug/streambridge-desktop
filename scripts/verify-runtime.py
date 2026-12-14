@@ -19,7 +19,7 @@ if not shutil.which("ffmpeg"):
     import imageio_ffmpeg
     os.environ["FFMPEG_PATH"] = imageio_ffmpeg.get_ffmpeg_exe()
 
-from store import initialize, db, ROOT
+from store import FF, initialize, db, ROOT
 from controller import app
 
 password = "fixture-" + os.urandom(8).hex()
@@ -90,6 +90,66 @@ def interrupt():
     child.wait(timeout=5)
 
 
+def upload_clip(name, color, audio):
+    path = ROOT / (color + ".mp4")
+    command = [FF,"-nostdin","-v","error","-f","lavfi","-i",f"color=c={color}:s=320x180:r=25"]
+    if audio:
+        command += ["-f","lavfi","-i","sine=frequency=440:sample_rate=44100","-c:a","aac"]
+    subprocess.run([*command,"-t","1.4","-c:v","libx264","-threads","1",str(path)], check=True, timeout=20)
+    clip = path.read_bytes()
+    path.unlink()
+    digest = hashlib.sha256(clip).hexdigest()
+    response = api.post("/v1/media/lossless",data=clip,headers={**headers,"X-SHA256":digest,"X-Filename":name})
+    assert response.status_code == 200 and response.json["sourceDigest"] == digest, response.json
+    return response.json["id"], digest, clip
+
+
+def sample_frame(path, timecode):
+    pixels = subprocess.check_output([FF,"-nostdin","-v","error","-ss",timecode,"-f","mov","-i",str(path),
+                                      "-frames:v","1","-vf","scale=2:2","-pix_fmt","rgb24","-f","rawvideo","pipe:1"],timeout=20)
+    return pixels[:3]
+
+
+def verify_playlist_and_deletion():
+    red, red_sha, red_bytes = upload_clip("Red.mp4", "red", False)
+    blue, blue_sha, blue_bytes = upload_clip("Blue.mp4", "blue", True)
+    post("job", name="playlist",asset=[blue,red],target="1",loop="off")
+    view = wait(lambda s:s["tasks"][0]["playlist"]["state"] != "preparing", 40)
+    task = view["tasks"][0]
+    assert task["playlist"] == dict(state="ready",message="",names=["Blue.mp4","Red.mp4"]), task
+    assert not any(a["name"] == "片单推流文件" for a in view["assets"])
+    with db() as c:
+        row = c.execute("SELECT m.digest FROM jobs j JOIN media m ON j.media=m.id WHERE j.id=?", (task["id"],)).fetchone()
+    rendition = ROOT / row[0]
+    assert rendition.is_file()
+    rgb = sample_frame(rendition, "0.5")
+    assert rgb[2] > 180 and rgb[0] < 40, rgb
+    rgb = sample_frame(rendition, "1.9")
+    assert rgb[0] > 180 and rgb[2] < 40, rgb
+    subprocess.run([FF,"-nostdin","-v","error","-i",str(rendition),"-map","0:a:0","-f","null","-"],check=True,timeout=20)
+    assert (ROOT / red_sha).read_bytes() == red_bytes and (ROOT / blue_sha).read_bytes() == blue_bytes
+    assert api.post("/v1/media/delete",headers=headers,data=dict(kind="asset",digest=blue_sha)).status_code == 409
+    control("start")
+    wait(lambda s:outputs(s)[0]["state"] == "done")
+    post("job", name="loop-playlist",asset=[blue,red],target="1",loop="on")
+    wait(lambda s:s["tasks"][0]["playlist"]["state"] == "ready", 40)
+    control("start")
+    wait(lambda s:outputs(s)[0]["state"] == "running" and outputs(s)[0]["seconds"] >= 5)
+    control("stop")
+    wait(lambda s:outputs(s)[0]["state"] == "stopped")
+    control("delete")
+    assert rendition.exists()
+    control("delete")
+    assert not rendition.exists()
+    post("media/delete",kind="asset",digest=blue_sha)
+    assert (ROOT / blue_sha).is_file() and all(a["digest"] != blue_sha for a in state()["assets"])
+    post("media/delete",kind="original",digest=blue_sha)
+    assert not (ROOT / blue_sha).exists()
+    post("media/delete",kind="original",digest=red_sha)
+    assert (ROOT / red_sha).is_file() and any(a["digest"] == red_sha for a in state()["assets"])
+    print("PASS ordered playlist, one-shot and loop, source protection and shared-file deletion",flush=True)
+
+
 try:
     assert api.get("/v1/snapshot", headers=headers).status_code == 401
     headers["Authorization"] = post("login", username="sbadmin", password=password)["token"]
@@ -153,7 +213,8 @@ try:
     control("delete")
     after = state()
     assert after["tasks"] == before["tasks"][1:]
-    assert after["assets"] == before["assets"] and after["targets"] == before["targets"]
+    assert [asset["digest"] for asset in after["assets"]] == [asset["digest"] for asset in before["assets"]]
+    assert after["targets"] == before["targets"]
     assert api.post("/v1/control", headers=headers,
                     data=dict(id=finished["id"], revision=finished["revision"], command="start")).status_code == 409
     events = api.get("/v1/snapshot", query_string={"job": finished["id"]}, headers=headers).json["events"]
@@ -164,6 +225,7 @@ try:
     headers["Authorization"] = post("login", username="sbadmin", password=password, code=pyotp.TOTP(seed).now())["token"]
     assert state()["online"]
     print("PASS manual recovery hold, one-shot completion and MFA invalidation", flush=True)
+    verify_playlist_and_deletion()
 finally:
     if proc and proc.poll() is None:
         shutdown()

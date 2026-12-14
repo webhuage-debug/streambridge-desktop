@@ -21,7 +21,7 @@
     </nav>
   </header>
   <main>
-    <header class="title"><div><h1 id="page-title">仪表盘</h1><p id="subtitle"></p></div><span class="badge">v0.3.15 · 试用版</span></header>
+    <header class="title"><div><h1 id="page-title">仪表盘</h1><p id="subtitle"></p></div><span class="badge">v0.3.16 · 试用版</span></header>
     <p id="activity" role="status" hidden></p>
     <p id="message" role="alert" hidden></p>
     <div class="panel syncbar" id="gate" hidden><p id="gate-text"></p><button class="primary" data-go="home" id="gate-action">去连接</button></div>
@@ -123,7 +123,7 @@
           <button type="button" id="view-upload-log" data-go="logs" hidden>查看故障日志</button>
         </div>
       </section>
-      <section class="panel"><h2 id="library">服务器素材库</h2><div id="uploads"></div></section>
+      <section class="panel"><h2 id="library">服务器素材库</h2><p id="media-change" role="status" hidden></p><div id="uploads"></div></section>
       <section class="panel" id="originals-panel" hidden><h2>已校验原片</h2><div id="originals"></div></section>
     </div>
     <div data-view="tasks" hidden>
@@ -133,9 +133,17 @@
           <fieldset id="task-fields" class="fields" disabled>
             <label>任务名称<input name="name" maxlength="100" required placeholder="输入任务名称"></label>
             <label>播放方式<select name="loop"><option value="off">播放一次</option><option value="on">循环播放</option></select></label>
-            <label>视频素材<select id="asset" name="asset" required></select></label>
+            <div>
+              <label>视频素材<select id="asset" name="asset" required></select></label>
+              <button type="button" id="add-clip" hidden>添加到播放顺序</button>
+            </div>
             <label id="single-target">推流目标<select id="target" name="target" required></select></label>
             <label class="check" id="resume"><input name="recover" type="checkbox">异常后从头恢复，最多重试 3 次（仅循环）</label>
+            <div class="wide" id="sequence" hidden>
+              <strong>播放顺序</strong>
+              <p class="muted">添加多个素材后，VPS 会生成一份 720p 推流文件。循环播放会重复整个顺序。</p>
+              <ol id="selected-clips" class="clip-list"></ol>
+            </div>
             <div class="wide" id="multi-target"><strong>推流目标 · 可选 1 至 4 个</strong><div class="actions" id="choices"></div></div>
           </fieldset>
           <div class="actions"><button class="primary" id="create-task">创建任务</button><span class="muted">创建后需手动启动推流。</span></div>
@@ -195,7 +203,7 @@
         <div class="actions"><button type="button" id="forget-login">忘记已保存的登录</button></div>
       </section>
       <section class="panel" aria-labelledby="update-title">
-        <div class="syncbar"><h2 id="update-title">关于与更新</h2><span id="update-version" class="badge">v0.3.15</span></div>
+        <div class="syncbar"><h2 id="update-title">关于与更新</h2><span id="update-version" class="badge">v0.3.16</span></div>
         <p id="update-status" role="status">正在准备检查更新…</p>
         <details id="update-details" hidden><summary>查看发布说明</summary><p id="update-notes"></p></details>
         <div class="update-transfer" id="update-transfer" hidden>

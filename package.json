@@ -1,7 +1,7 @@
 {
   "name": "streambridge-desktop",
   "productName": "StreamBridge Desktop",
-  "version": "0.3.15",
+  "version": "0.3.16",
   "private": true,
   "description": "StreamBridge desktop management client",
   "author": "StreamBridge Desktop contributors",

@@ -16,6 +16,7 @@ let selected = null;
 let uploading = false;
 const rendered = new Map();
 let uploads = [];
+let selectedClips = [];
 let syncTimer;
 let service = 'new';
 let plan;
@@ -32,6 +33,7 @@ const updateTransfer = $('update-transfer');
 const checkUpdateButton = $('check-update');
 let closeRequest;
 const managed = () => service !== 'legacy';
+const mediaManagement = () => managed() && lastSnapshot?.workspace?.mediaManagement === true;
 const subtitles = {
   home: '连接 VPS，查看直播数据和服务器状态。',
   media: '将视频上传到服务器，再选择素材创建推流任务。',
@@ -103,11 +105,17 @@ function render() {
   $('upload-video').textContent = uploading ? '上传处理中…' : '开始上传';
   $('selected-file').textContent = selected ? selected.name + ' · ' + (selected.size / 1048576).toFixed(2) + ' MB' : '选择本机视频文件';
   $('task-fields').disabled = !workspace || !usable;
+  const selectingClips = Boolean(workspace?.mediaManagement);
+  $('add-clip').hidden = $('sequence').hidden = !selectingClips;
+  $('add-clip').disabled = !canUpload || busy || !$('asset').value;
+  $('asset').required = !selectingClips || !selectedClips.length;
   $('create-task').disabled = busy || !usable || !uploads.length || !workspace?.targets.length;
   $('target-fields').disabled = !workspace?.admin;
   $('create-target').disabled = busy || !workspace?.admin;
   $('permission').textContent = workspace && !workspace.admin ? '当前账号仅可查看目标，请用管理员账号添加。' : '由后台管理员添加，流密钥保存在 VPS 上。';
-  for (const button of document.querySelectorAll('[data-sync], [data-control]')) button.disabled = busy || !ready || (button.dataset.control === 'start' && !usable);
+  for (const button of document.querySelectorAll('[data-sync], [data-control], [data-media-delete]')) {
+    button.disabled = busy || !ready || button.dataset.blocked === 'true' || (button.dataset.control === 'start' && !usable);
+  }
   $('connection-panel').hidden = mode !== 'connect';
   $('trust-panel').hidden = mode !== 'trust';
   $('login-panel').hidden = mode !== 'login';
@@ -371,6 +379,8 @@ function clearSession() {
   $('period').value = '0';
   selected = null;
   uploads = [];
+  selectedClips = [];
+  $('media-change').hidden = true;
   $('task-form').reset();
   $('target-form').reset();
   loginForm.reset();
@@ -510,17 +520,22 @@ function updateLists() {
     updateChoices(workspace);
   }
   options('asset', uploads, '请先上传素材');
+  selectedClips = selectedClips.filter(id => uploads.some(asset => asset.id === id));
+  renderClipOrder();
   options('target', workspace?.targets || [], '请先添加推流目标');
   list('uploads', uploads, '尚未上传视频', item => {
     const button = element('button','创建任务');
-    button.onclick = () => { $('asset').value = item.id; navigate('tasks'); };
-    return [element('strong',item.name),...(item.digest ? [element('span',(item.size/1048576).toFixed(2)+' MB · SHA-256 '+item.digest.slice(0,12),'muted')] : []),button];
+    button.onclick = () => { selectedClips = []; renderClipOrder(); $('asset').value = item.id; navigate('tasks'); };
+    const refs = item.usedBy?.map(task => '#' + task.id + ' ' + task.name).join('、');
+    return [element('strong',item.name),...(item.digest ? [element('span',(item.size/1048576).toFixed(2)+' MiB · SHA-256 '+item.digest.slice(0,12),'muted')] : []),button,
+      ...(mediaManagement() ? [mediaDeleteButton(item, 'asset', refs)] : [])];
   });
   list('originals', workspace?.originals, '暂无已校验原片', item => {
     const asset = workspace.assets.find(asset => asset.id === item.assetId);
     const state = !asset ? '推流素材未就绪' : asset.digest === item.digest ? '可直接推流' : '推流副本已就绪';
     return [element('strong', item.name), element('span', state, 'badge'),
-      element('span', (item.size/1048576).toFixed(2) + ' MiB · SHA-256 ' + item.digest, 'muted')];
+      element('span', (item.size/1048576).toFixed(2) + ' MiB · SHA-256 ' + item.digest, 'muted'),
+      ...(mediaManagement() ? [mediaDeleteButton(item, 'original')] : [])];
   });
   list('targets', workspace?.targets, workspace ? '暂无推流目标' : hint, target => [
     element('span','#' + target.id,'badge'),element('strong', target.name),
@@ -530,6 +545,7 @@ function updateLists() {
     const command = (workspace.managed ? task.active : task.status === '推流中') ? 'stop' : 'start';
     const button = element('button', command === 'start' ? '启动推流' : '停止推流');
     button.dataset.control = command;
+    if (task.playlist && task.playlist.state !== 'ready') button.dataset.blocked = 'true';
     button.onclick = () => confirmTaskAction(task, command, button.textContent,
       '目标「' + task.target + '」。' + (command === 'start' ? '确认后将向以上目标发送视频。' +
         (task.recover ? '异常或服务重启后将自动从头重播。' : '') : '确认后将停止所有输出并取消重试。'));
@@ -541,7 +557,10 @@ function updateLists() {
         remove.onclick = () => confirmTaskAction(task, 'delete', '删除任务', '将从直播任务列表移除。素材、推流目标和历史日志仍可使用。');
         actions.push(remove);
       }
-      return [element('strong','#'+task.id+'  '+task.name),element('span', task.loop ? (task.recover ? '循环 · 自动恢复' : '循环 · 手动恢复') : '播放一次','badge'),...actions,outputList(task.outputs)];
+      const playlist = task.playlist ? [element('p', task.playlist.state === 'preparing' ? 'VPS 正在准备片单' :
+        task.playlist.state === 'failed' ? task.playlist.message : '片单已就绪', 'playlist-details muted'),
+        element('p', task.playlist.names.map((name,index) => `${index+1}. ${name}`).join(' → '), 'playlist-details muted')] : [];
+      return [element('strong','#'+task.id+'  '+task.name),element('span', task.loop ? (task.recover ? '循环 · 自动恢复' : '循环 · 手动恢复') : '播放一次','badge'),...actions,...playlist,outputList(task.outputs)];
     }
     return [element('strong', '#' + task.id + '  ' + task.name), element('span', task.target), element('span',task.status,'badge'),button];
   });
@@ -549,18 +568,89 @@ function updateLists() {
 }
 
 function confirmTaskAction(task, command, title, description) {
+  confirmAction('确认' + title + '？', '任务 #' + task.id + '「' + task.name + '」。' + description,
+    command === 'delete' ? '删除任务' : '确认', command === 'delete',
+    () => operate(api.control({ id: task.id, command, revision:task.revision })));
+}
+
+function mediaDeleteButton(item, kind, references) {
+  const isOriginal = kind === 'original';
+  if (references) return element('span', '任务引用 · ' + references, 'muted');
+  const label = isOriginal ? '删除原片' : '删除推流素材';
+  const shared = isOriginal ? item.keepsAsset : item.keepsOriginal;
+  const size = (item.size/1048576).toFixed(2) + ' MiB';
+  const effect = shared ? (isOriginal ? '同一文件还用于推流，删除原片登记后推流素材仍可使用。' :
+    '同一文件已保留为原片，删除推流素材后仍可在已校验原片中找到。') : '从 VPS 删除文件，预计释放 ' + size + '。';
+  const button = element('button', label, 'danger');
+  button.dataset.mediaDelete = kind;
+  button.onclick = () => confirmAction('确认' + label + '？', '「' + item.name + '」。' + effect, label, true, async () => {
+    $('media-change').hidden = true;
+    await operate(api.deleteMedia({kind, digest:item.digest}), response => {
+      const notice = $('media-change');
+      notice.textContent = response.cleanupPending ? '已从列表移除，VPS 稍后清理存盘文件。' : '已删除「' + item.name + '」。';
+      notice.hidden = false;
+    });
+  });
+  return button;
+}
+
+function confirmAction(title, description, label, destructive, operation) {
   const dialog = $('confirm-control');
   const confirm = dialog.querySelector('[value=ok]');
-  $('confirm-title').textContent = '确认' + title + '？';
-  $('confirm-text').textContent = '任务 #' + task.id + '「' + task.name + '」。' + description;
-  confirm.textContent = command === 'delete' ? '删除任务' : '确认';
-  confirm.className = command === 'delete' ? 'danger' : 'primary';
+  $('confirm-title').textContent = title;
+  $('confirm-text').textContent = description;
+  confirm.textContent = label;
+  confirm.className = destructive ? 'danger' : 'primary';
   dialog.returnValue = 'cancel';
   dialog.onclose = () => {
-    if (dialog.returnValue === 'ok') run(() => operate(api.control({ id: task.id, command, revision:task.revision })));
+    if (dialog.returnValue === 'ok') run(operation);
   };
   dialog.showModal();
 }
+
+function renderClipOrder() {
+  if (unchanged('selected-clips', [selectedClips, uploads.map(({id,name}) => [id,name])])) return;
+  const names = new Map(uploads.map(({id,name}) => [id,name]));
+  const order = $('selected-clips');
+  order.replaceChildren();
+  for (const [index,id] of selectedClips.entries()) {
+    const item = element('li', names.get(id));
+    const actions = element('span', '', 'actions');
+    const up = element('button', '上移');
+    const down = element('button', '下移');
+    const remove = element('button', '移除');
+    for (const control of [up,down,remove]) {
+      control.type = 'button';
+      control.setAttribute('aria-label', control.textContent + '第 ' + (index+1) + ' 段 ' + names.get(id));
+    }
+    up.disabled = index === 0;
+    down.disabled = index === selectedClips.length-1;
+    up.onclick = () => moveClip(index, -1);
+    down.onclick = () => moveClip(index, 1);
+    remove.onclick = () => { selectedClips.splice(index,1); renderClipOrder(); render(); };
+    actions.append(up,down,remove);
+    item.append(actions);
+    order.append(item);
+  }
+}
+
+function moveClip(index, direction) {
+  const next = index + direction;
+  [selectedClips[index],selectedClips[next]] = [selectedClips[next],selectedClips[index]];
+  renderClipOrder();
+  $('selected-clips').children[next].querySelector(direction < 0 ? 'button:first-child' : 'button:nth-child(2)').focus();
+}
+
+$('asset').onchange = render;
+$('add-clip').onclick = () => {
+  const asset = $('asset');
+  if (!asset.value) return;
+  selectedClips.push(asset.value);
+  asset.value = '';
+  renderClipOrder();
+  render();
+  asset.focus();
+};
 
 async function operate(reply, onSuccess) {
   const generation = connectionGeneration;
@@ -647,9 +737,16 @@ for (const type of ['target', 'task']) {
       if (managed() && type === 'task') {
         input.targets = new FormData(form).getAll('targets');
         if (!input.targets.length || input.targets.length > 4) throw new Error('请选择 1 至 4 个推流目标。');
+        if (mediaManagement() && selectedClips.length) {
+          if (input.asset) throw new Error('请将当前选中的素材添加到播放顺序，或清空当前选择。');
+          input.assets = [...selectedClips];
+        }
       }
       if (type === 'target') form.elements.key.value = '';
-      await operate(type === 'target' ? api.addTarget(input) : api.addTask(input), () => type === 'target' ? editTarget() : form.reset());
+      await operate(type === 'target' ? api.addTarget(input) : api.addTask(input), () => {
+        if (type === 'target') editTarget();
+        else { form.reset(); selectedClips = []; renderClipOrder(); }
+      });
     });
   };
 }
