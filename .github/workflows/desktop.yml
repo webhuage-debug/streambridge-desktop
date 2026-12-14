@@ -132,7 +132,6 @@ jobs:
             file="StreamBridge-${TAG#v}-$suffix"
             sha256sum "$file" | diff - "$file.sha256"
           done
-          sha256sum * > ../manifest.sha256
       - name: Publish installers and verify downloaded release assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -140,8 +139,36 @@ jobs:
           set -euo pipefail
           flags=(--latest)
           if [[ "$TAG" == *-* ]]; then flags=(--prerelease); fi
-          gh release create "$TAG" release/* --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "StreamBridge Desktop $TAG" --notes-file "docs/releases/$TAG.md" "${flags[@]}"
+          gh_args=(--repo "$GITHUB_REPOSITORY")
+          notes="docs/releases/$TAG.md"
+          existing=0
+          if published=$(gh release view "$TAG" "${gh_args[@]}" --json assets --jq '.assets[] | select(.state == "uploaded") | .name'); then
+            existing=1
+            windows="StreamBridge-${TAG#v}-win-x64.exe"
+            missing=()
+            for file in release/*; do
+              name=${file##*/}
+              if grep -Fxq -- "$name" <<< "$published"; then continue; fi
+              # A delta from this build applies only to the Windows installer built with it.
+              if [[ "$name" == *.delta.gz ]] && grep -Fxq -- "$windows" <<< "$published"; then continue; fi
+              missing+=("$file")
+            done
+            if ((${#missing[@]})); then gh release upload "$TAG" "${missing[@]}" "${gh_args[@]}"; fi
+          else
+            gh release create "$TAG" release/* "${gh_args[@]}" --verify-tag \
+              --title "StreamBridge Desktop $TAG" --notes-file "$notes" "${flags[@]}"
+          fi
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir verified
-          cd verified
-          sha256sum --check ../manifest.sha256
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" \
+            --jq '.assets[] | select(.state == "uploaded") | [(.digest | ltrimstr("sha256:")), .name] | join("  ")' > manifest.sha256
+          (
+            cd verified
+            sha256sum --strict --check ../manifest.sha256
+            for suffix in win-x64.exe mac-arm64.dmg mac-x64.dmg linux-x86_64.AppImage; do
+              file="StreamBridge-${TAG#v}-$suffix"
+              sha256sum "$file" | diff - "$file.sha256"
+            done
+          )
+          if ((existing)); then
+            gh release edit "$TAG" "${gh_args[@]}" --title "StreamBridge Desktop $TAG" --notes-file "$notes"
+          fi
