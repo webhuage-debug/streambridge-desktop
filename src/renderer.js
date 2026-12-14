@@ -101,12 +101,15 @@ function render() {
   $('gate-action').textContent = connected ? '去登录' : '去连接';
   $('server-state').textContent = ready ? (managed() ? '新版服务 · ' : '原版后台 · ') + connectionForm.elements.host.value : connected ? 'SSH 已连接，等待后台登录。' : '尚未连接 VPS。';
   $('pick-video').disabled = uploading || busy || !canUpload;
+  $('live-profile-field').hidden = workspace?.liveProfiles !== true;
+  $('live-profile').disabled = uploading || busy || !canUpload;
   $('upload-video').disabled = uploading || busy || !canUpload || !selected;
   $('upload-video').textContent = uploading ? '上传处理中…' : '开始上传';
   $('selected-file').textContent = selected ? selected.name + ' · ' + (selected.size / 1048576).toFixed(2) + ' MB' : '选择本机视频文件';
   $('task-fields').disabled = !workspace || !usable;
   const selectingClips = Boolean(workspace?.mediaManagement);
   $('add-clip').hidden = $('sequence').hidden = !selectingClips;
+  $('playlist-profile-field').hidden = workspace?.liveProfiles !== true || selectedClips.length < 2;
   $('add-clip').disabled = !canUpload || busy || !$('asset').value;
   $('asset').required = !selectingClips || !selectedClips.length;
   $('create-task').disabled = busy || !usable || !uploads.length || !workspace?.targets.length;
@@ -702,7 +705,7 @@ $('upload-video').onclick = async () => {
   $('progress').setAttribute('aria-label', '上传进度');
   $('progress').value = 0;
   try {
-    const item = await result(api.upload());
+    const item = await result(api.upload($('live-profile-field').hidden ? 'standard' : $('live-profile').value));
     if (generation !== connectionGeneration || mode !== 'dashboard') return;
     if (item.kind === 'login-required') return expired();
     if (item.kind === 'disconnected') return disconnected();
@@ -740,12 +743,13 @@ for (const type of ['target', 'task']) {
         if (mediaManagement() && selectedClips.length) {
           if (input.asset) throw new Error('请将当前选中的素材添加到播放顺序，或清空当前选择。');
           input.assets = [...selectedClips];
+          if (!$('playlist-profile-field').hidden) input.liveProfile = $('playlist-profile').value;
         }
       }
       if (type === 'target') form.elements.key.value = '';
       await operate(type === 'target' ? api.addTarget(input) : api.addTask(input), () => {
         if (type === 'target') editTarget();
-        else { form.reset(); selectedClips = []; renderClipOrder(); }
+        else { form.reset(); $('playlist-profile').value = 'standard'; selectedClips = []; renderClipOrder(); }
       });
     });
   };

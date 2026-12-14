@@ -85,10 +85,12 @@ def sample(codec, format):
                                     "-an", "-c:v", codec, "-threads", "1", "-f", format, "pipe:1"])
 
 
-def upload(data, name):
+def upload(data, name, profile=None):
     digest = hashlib.sha256(data).hexdigest()
-    req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/media/lossless",data=data,headers={**headers,
-            "X-SHA256":digest,"X-Filename":name,"Content-Type":"application/octet-stream"})
+    upload_headers = {**headers, "X-SHA256":digest, "X-Filename":name,"Content-Type":"application/octet-stream"}
+    if profile:
+        upload_headers["X-Live-Profile"] = profile
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/media/lossless", data=data, headers=upload_headers)
     with urllib.request.urlopen(req,timeout=40) as response:
         return json.load(response), digest
 
@@ -117,3 +119,30 @@ for codec, format, extension in [("libvpx", "webm", "webm"), ("libx265", "matros
 result, digest = upload(sample("libx264", "matroska"), "source-h264.mkv")
 assert imported(result)["sourceDigest"] == digest
 print("PASS imports of WebM/VP8, MKV/HEVC, AVI/MPEG-4 and MKV/H.264",flush=True)
+
+container = "sb-desktop-17301-api"
+long_gop = subprocess.check_output(["docker", "exec", container, "ffmpeg", "-v", "error",
+    "-f", "lavfi", "-i", "color=c=blue:s=1440x810:r=30", "-t", "5", "-c:v", "libx264",
+    "-threads", "1", "-g", "150", "-sc_threshold", "0", "-an", "-movflags", "frag_keyframe+empty_moov",
+    "-f", "mp4", "pipe:1"])
+outputs = []
+for profile, width, height, fps, interval in [("standard", 1280, 720, 30, 2),
+        ("x", 1280, 720, 30, 3), ("tiktok", 720, 1280, 25, 2)]:
+    queued, digest = upload(long_gop, "wide-long-gop.mp4", profile)
+    result = imported(queued)
+    assert result["digest"] != digest and result["sourceDigest"] == digest
+    outputs.append(result["digest"])
+    file = "/data/" + result["digest"]
+    probe = json.loads(subprocess.check_output(["docker", "exec", container, "ffprobe", "-v", "error",
+        "-show_entries", "stream=codec_name,width,height,r_frame_rate", "-of", "json", file]))
+    assert probe["streams"] == [dict(codec_name="h264", width=width, height=height, r_frame_rate=f"{fps}/1"),
+                                dict(codec_name="aac", r_frame_rate="0/0")], probe
+    packets = json.loads(subprocess.check_output(["docker", "exec", container, "ffprobe", "-v", "error",
+        "-select_streams", "v:0", "-show_packets", "-show_entries", "packet=pts_time,flags", "-of", "json", file]))
+    stamps = [float(packet["pts_time"]) for packet in packets["packets"] if packet["flags"].startswith("K")]
+    assert stamps == list(range(0, 5, interval)), stamps
+    reused, _ = upload(long_gop, "wide-long-gop.mp4", profile)
+    assert reused["id"] == result["id"] and "importId" not in reused
+assert len(set(outputs)) == 3
+assert subprocess.check_output(["docker", "exec", container, "cat", "/data/" + digest]) == long_gop
+print("PASS wide and long-GOP material produces three reusable platform renditions and preserves the original", flush=True)

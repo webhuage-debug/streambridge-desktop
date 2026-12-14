@@ -68,6 +68,7 @@ function requestThroughSsh(client, port, path, form, cookie, token) {
             headers['X-SHA256'] = upload.digest;
             headers['X-Filename'] = upload.filename;
             if (upload.uploadId) headers['X-Upload-ID'] = upload.uploadId;
+            if (upload.liveProfile) headers['X-Live-Profile'] = upload.liveProfile;
             if (upload.mediaImport) headers['X-Media-Import'] = '1';
           }
           headers['Content-Length'] = upload.length;

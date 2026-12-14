@@ -90,7 +90,8 @@ async function media(file, progress) {
     }
     if (sent !== file.size) throw Object.assign(new Error('文件大小发生变化。'), { code: 'UPLOAD_CHANGED' });
   }
-  return { stream:Readable.from(chunks()), length:file.size, digest, filename:encodeURIComponent(file.name), mediaImport:file.mediaImport, uploadId:file.uploadId };
+  return { stream:Readable.from(chunks()), length:file.size, digest, filename:encodeURIComponent(file.name),
+    mediaImport:file.mediaImport, uploadId:file.uploadId, liveProfile:file.liveProfile };
 }
 
 function decode(response, sourceDigest) {
@@ -119,6 +120,7 @@ async function managedAction(backend, action, input, progress) {
     body = new URLSearchParams({name:input.name,loop:input.loop,recover:input.recover || 'off'});
     for (const id of input.assets || [input.asset]) body.append('asset', id);
     for (const id of input.targets || []) body.append('target', id);
+    if (input.liveProfile) body.append('liveProfile', input.liveProfile);
   } else if (action === 'delete-media') {
     route = 'media/delete';
     body = {kind:input.kind, digest:input.digest};
@@ -182,6 +184,7 @@ async function managedSnapshot(backend, filter = {}) {
   if (backend.instance !== data.instance) throw new Error('后台实例已变化，请重新连接。');
   const {workspace, events, more, resources, twoFactor, losslessMedia} = data;
   backend.losslessMedia = losslessMedia === true;
+  backend.liveProfiles = workspace?.liveProfiles === true;
   backend.workspace = workspace;
   return {kind:'snapshot', workspace, resources, events, more, twoFactor, losslessMedia:backend.losslessMedia, syncedAt:new Date().toISOString()};
 }

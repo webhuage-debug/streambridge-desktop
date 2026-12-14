@@ -272,11 +272,13 @@ function registerHandlers() {
     backend.selected = { name, path: file, size: stat.size };
     return { name, size: stat.size };
   }));
-  handler('upload', async () => {
+  handler('upload', async (profile = 'standard') => {
     if (startingInstaller) throw new Error('正在启动更新，请勿开始新的上传。');
     const backend = connection.backend;
     if (!backend?.selected || !backend.authorized) throw new Error('登录后台并选择视频后再上传。');
     if (!backend.losslessMedia) throw new Error('请先升级到支持原片校验和保留的 VPS 管理服务。');
+    if (!['standard', 'x', 'tiktok'].includes(profile)) throw new Error('请选择有效的直播规格。');
+    if (profile !== 'standard' && !backend.liveProfiles) throw new Error('此直播规格需要先升级 VPS 管理服务。');
     if (backend.uploading) throw new Error('已有视频正在上传。');
     backend.uploading = true;
     backend.processingUpload = false;
@@ -287,7 +289,7 @@ function registerHandlers() {
     backend.activeUpload = upload;
     clientLog.add('info', '开始上传视频', uploadDetail(upload));
     try {
-      const data = await backend.operate('upload', { ...file, uploadId: upload.id }, percent => {
+      const data = await backend.operate('upload', { ...file, uploadId: upload.id, liveProfile: profile }, percent => {
         if (percent === 'processing') {
           backend.processingUpload = true;
           upload.stage = 'processing';

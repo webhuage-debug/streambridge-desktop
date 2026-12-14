@@ -18,7 +18,7 @@ contextBridge.exposeInMainWorld('streamBridge', {
   restoreLogin: () => ipcRenderer.invoke('streambridge:restore-login'),
   forgetLogin: () => ipcRenderer.invoke('streambridge:forget-login'),
   pickVideo: () => ipcRenderer.invoke('streambridge:pick-video'),
-  upload: () => ipcRenderer.invoke('streambridge:upload'),
+  upload: profile => ipcRenderer.invoke('streambridge:upload', profile),
   addTask: input => ipcRenderer.invoke('streambridge:add-task', input),
   addTarget: input => ipcRenderer.invoke('streambridge:add-target', input),
   deleteMedia: input => ipcRenderer.invoke('streambridge:delete-media', input),

@@ -116,6 +116,13 @@
           <svg viewBox="0 0 24 24"><path d="M12 16V3M7 8l5-5 5 5M3 14v6h18v-6"/></svg>
           <strong id="selected-file">选择本机视频文件</strong>
           <p id="formats">MP4、MOV、MKV、WebM、AVI 等 · 原片逐字节校验并保留 · 最多 16 GiB</p>
+          <label id="live-profile-field" hidden>推流规格
+            <select id="live-profile">
+              <option value="standard">通用横屏 · Facebook / YouTube / Twitch</option>
+              <option value="x">X 横屏 · Media Studio Producer</option>
+              <option value="tiktok">TikTok 竖屏 · 9:16</option>
+            </select>
+          </label>
           <div class="actions"><button id="pick-video">选择视频</button><button class="primary" id="upload-video">开始上传</button></div>
           <progress hidden id="progress" max="100" value="0" aria-label="上传进度"></progress>
           <p id="upload-state" role="status" class="upload-result" hidden></p>
@@ -141,7 +148,14 @@
             <label class="check" id="resume"><input name="recover" type="checkbox">异常后从头恢复，最多重试 3 次（仅循环）</label>
             <div class="wide" id="sequence" hidden>
               <strong>播放顺序</strong>
-              <p class="muted">添加多个素材后，VPS 会生成一份 720p 推流文件。循环播放会重复整个顺序。</p>
+              <p class="muted">添加多个素材后，VPS 会生成一份推流文件。循环播放会重复整个顺序。</p>
+              <label id="playlist-profile-field" hidden>片单推流规格
+                <select id="playlist-profile">
+                  <option value="standard">通用横屏 · Facebook / YouTube / Twitch</option>
+                  <option value="x">X 横屏 · Media Studio Producer</option>
+                  <option value="tiktok">TikTok 竖屏 · 9:16</option>
+                </select>
+              </label>
               <ol id="selected-clips" class="clip-list"></ol>
             </div>
             <div class="wide" id="multi-target"><strong>推流目标 · 可选 1 至 4 个</strong><div class="actions" id="choices"></div></div>
