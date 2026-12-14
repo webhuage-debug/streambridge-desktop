@@ -111,7 +111,8 @@ for codec, format, extension in [("libvpx", "webm", "webm"), ("libx265", "matros
     assert result["originalSaved"] and result["sourceDigest"] == digest and result["digest"] != digest
     workspace = request("snapshot")["workspace"]
     assert any(a["name"] == "source."+extension for a in workspace["assets"]), workspace["assets"]
-    assert {"digest": digest, "size": len(source), "name": "source."+extension, "assetId": result["id"]} in workspace["originals"]
+    assert {"digest": digest, "size": len(source), "name": "source."+extension,
+            "assetId": result["id"], "keepsAsset": False} in workspace["originals"]
     assert subprocess.check_output(["docker", "exec", "sb-desktop-17301-api", "cat", "/data/"+digest]) == source
 result, digest = upload(sample("libx264", "matroska", "mkv"), "source-h264.mkv")
 assert imported(result)["sourceDigest"] == digest
