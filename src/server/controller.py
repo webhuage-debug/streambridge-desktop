@@ -576,9 +576,11 @@ def live_copy_ready(file):
              "-f", "mov", "-select_streams", "V:0", "-i", str(file)]
     try:
         stream, = json.loads(subprocess.check_output([*probe, "-show_entries",
-            "stream=width,height,avg_frame_rate,r_frame_rate,bit_rate,start_time,duration,field_order",
+            "stream=width,height,avg_frame_rate,r_frame_rate,bit_rate,start_time,duration,field_order,sample_aspect_ratio:stream_side_data=rotation",
             "-of", "json"], timeout=20))["streams"]
         if (stream["width"] > 1280 or stream["height"] > 720 or stream["field_order"] != "progressive"
+                or stream["width"] * 9 != stream["height"] * 16 or stream.get("sample_aspect_ratio") != "1:1"
+                or any(info.get("rotation", 0) for info in stream.get("side_data_list", []))
                 or int(stream["bit_rate"]) > 3500000
                 or any(not 0 < Fraction(stream[key]) <= 30 for key in ("avg_frame_rate", "r_frame_rate"))):
             return False
