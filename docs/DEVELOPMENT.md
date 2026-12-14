@@ -1,10 +1,10 @@
-# 开发说明
+# StreamGo 即刻推流开发说明
 
 [首页](../README.md) · [开发日志](../CHANGELOG.md) · [使用手册](USER_GUIDE.md) · [测试与验收](TESTING.md) · [发布工作流](../.github/workflows/desktop.yml)
 
 ## 从源码启动
 
-使用有仓库权限的 GitHub 账号和 Git。建议与 CI 一样使用 Node.js 24 和 npm。以下示例适用于 Windows PowerShell。在 macOS 和 Linux 中将 `npm.cmd` 换成 `npm`。
+建议与 CI 一样使用 Node.js 24 和 npm。以下示例适用于 Windows PowerShell。在 macOS 和 Linux 中将 `npm.cmd` 换成 `npm`。
 
 ```powershell
 git clone https://github.com/webhuage-debug/streambridge-desktop.git
@@ -15,7 +15,7 @@ node node_modules/electron/install.js
 npm.cmd start
 ```
 
-在 macOS 和 Linux 进入仓库用 `cd streambridge-desktop`。Windows 配好依赖后也可双击 [Start-StreamBridge.cmd](../Start-StreamBridge.cmd)。桌面窗口由 Electron 加载本地界面。只调试界面或运行 Node 测试时，无需部署真实 VPS。业务联调请使用隔离实例和内置试播目标。
+在 macOS 和 Linux 进入仓库用 `cd streambridge-desktop`。Windows 配好依赖后也可双击 [Start-StreamGo.cmd](../Start-StreamGo.cmd)。桌面窗口由 Electron 加载本地界面。只调试界面或运行 Node 测试时，无需部署真实 VPS。业务联调请使用隔离实例和内置试播目标。
 
 ## 数据流
 
@@ -104,13 +104,13 @@ flowchart LR
 ## 提交与发布
 
 1. 每次更新检查 `git status --short` 和差异，补充开发日志及受影响的说明，运行对应测试。只暂存相关文件，执行 `git diff --cached --check`，完成 `git commit` 并推送到 GitHub。核对远端提交和 Actions 结果。
-2. 推送 main 或手动运行 [Desktop packages](https://github.com/webhuage-debug/streambridge-desktop/actions/workflows/desktop.yml) 会构建四个平台，临时产物保留 30 天。发布下载入口由版本标签触发。
+2. 推送 main 或手动运行 [StreamGo desktop packages](https://github.com/webhuage-debug/streambridge-desktop/actions/workflows/desktop.yml) 会构建四个平台，临时产物保留 30 天。发布下载入口由版本标签触发。
 3. 发版前同步 `package.json`、锁文件与 `src/index.html` 的桌面客户端版本。服务端版本由 `src/server/deploy.py` 和 `src/server/store.py` 定义，客户端在 `src/backend.cjs` 检查兼容版本。仅更新桌面功能时继续兼容已部署的服务端。更新首页链接、日志以及 `docs/releases/v版本号.md`。
 4. 确认目标提交、版本和远端标签。以下命令仅用于尚未发布的新版本，已发布标签不要复用。
 
 ```powershell
 $tag = 'v' + (Get-Content package.json -Raw | ConvertFrom-Json).version
-git tag -a $tag -m "StreamBridge Desktop $tag"
+git tag -a $tag -m "StreamGo $tag"
 git push origin "refs/tags/$tag"
 ```
 

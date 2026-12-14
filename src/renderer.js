@@ -97,7 +97,7 @@ function render() {
   for (const id of ['deploy-now','inspect','skip-plan']) $(id).disabled = busy;
   for (const item of document.querySelectorAll('[data-mode], #account-form button')) item.disabled = busy;
   $('gate').hidden = ['home','settings','logs'].includes(page) || ready;
-  $('gate-text').textContent = connected ? '登录 StreamBridge 后台后即可同步数据。' : '先在仪表盘连接已部署的 VPS，再登录后台。';
+  $('gate-text').textContent = connected ? '登录 StreamGo 后台后即可同步数据。' : '先在仪表盘连接已部署的 VPS，再登录后台。';
   $('gate-action').textContent = connected ? '去登录' : '去连接';
   $('server-state').textContent = ready ? (managed() ? '新版服务 · ' : '原版后台 · ') + connectionForm.elements.host.value : connected ? 'SSH 已连接，等待后台登录。' : '尚未连接 VPS。';
   $('pick-video').disabled = uploading || busy || !canUpload;

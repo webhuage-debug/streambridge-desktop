@@ -1,10 +1,10 @@
 {
   "name": "streambridge-desktop",
-  "productName": "StreamBridge Desktop",
-  "version": "1.0.0",
+  "productName": "StreamGo 即刻推流",
+  "version": "1.0.1",
   "private": true,
-  "description": "StreamBridge desktop management client",
-  "author": "StreamBridge Desktop contributors",
+  "description": "StreamGo desktop client for VPS live streaming",
+  "author": "StreamGo contributors",
   "main": "src/main.cjs",
   "scripts": {
     "start": "electron .",

@@ -61,8 +61,10 @@ function updateAsset(tag, assets, platform = process.platform, arch = process.ar
   };
   const target = targets[`${platform}-${arch}`];
   if (!target || typeof tag !== 'string' || !stableTag.test(tag) || !Array.isArray(assets)) return null;
-  const name = `StreamBridge-${tag.slice(1)}-${target}`;
-  return verifiedAsset(tag, name, assets, 512 * 1024 * 1024);
+  const suffix = `${tag.slice(1)}-${target}`;
+  const limit = 512 * 1024 * 1024;
+  return verifiedAsset(tag, `StreamGo-${suffix}`, assets, limit) ??
+    verifiedAsset(tag, `StreamBridge-${suffix}`, assets, limit);
 }
 
 function verifiedAsset(tag, name, assets, limit) {

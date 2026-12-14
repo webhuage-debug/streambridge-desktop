@@ -17,8 +17,7 @@
 body { margin: 0; color: var(--ink); background: radial-gradient(ellipse at 95% 0%,light-dark(#d7eee9,#183638),transparent 48%),var(--base); }
 .appbar { padding: 10px clamp(16px,4vw,36px) 0; background: var(--surface); border-bottom: 1px solid var(--line); }
 .top, .title, .syncbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.top strong { display: flex; align-items: center; gap: 8px; font-size: 17px; }
-.mark { display: grid; place-items: center; background: var(--blue); color: var(--blue-text); width: 30px; height: 30px; border-radius: 9px; }
+.brand { display: block; box-sizing: content-box; object-fit: contain; padding: 2px 5px; border-radius: 8px; background: light-dark(transparent,#f6fbff); }
 nav { margin-top: 9px; padding: 7px 0; border-top: 1px solid var(--line); }
 nav { display: flex; gap: 5px; flex-wrap: wrap; }
 nav button { display: flex; align-items: center; justify-content: center; gap: 7px; background: transparent; color: var(--muted); border-color: transparent; white-space: nowrap; padding: 7px 13px; }
@@ -85,7 +84,6 @@ body { min-height: 100vh; background-attachment: fixed; }
 :root[data-theme="dark"] { color-scheme: dark; }
 .appbar { position: sticky; top: 0; z-index: 1; }
 .top, nav { max-width: 1008px; margin-inline: auto; }
-.mark { background: linear-gradient(135deg,#2650d2,#008d9e); color: white; }
 nav button:enabled:hover { background: var(--accent); border-color: transparent; color: var(--blue); }
 [data-view] { display: grid; gap: 15px; min-width: 0; }
 fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }

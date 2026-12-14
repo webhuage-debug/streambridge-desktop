@@ -1,14 +1,16 @@
-# StreamBridge Desktop
+# StreamGo 即刻推流
+
+<img src="docs/assets/streamgo-logo.png" alt="StreamGo 即刻推流" width="520">
 
 在 Windows、macOS 或 Linux 上管理自己的直播服务器。桌面端内置 SSH，负责部署、上传视频、选择平台账号和查看进度。VPS 负责读取素材并持续推流。**上传完成、任务启动后，可以退出桌面端。要结束直播，请在「直播任务」里手动停止。**
 
-[v1.0.0 正式发布](https://github.com/webhuage-debug/streambridge-desktop/releases/tag/v1.0.0) · [使用手册](docs/USER_GUIDE.md) · [完整开发日志](CHANGELOG.md) · [开发说明](docs/DEVELOPMENT.md) · [测试与验收](docs/TESTING.md) · [构建记录](https://github.com/webhuage-debug/streambridge-desktop/actions/workflows/desktop.yml)
+[下载最新正式版](https://github.com/webhuage-debug/streambridge-desktop/releases/latest) · [使用手册](docs/USER_GUIDE.md) · [完整开发日志](CHANGELOG.md) · [开发说明](docs/DEVELOPMENT.md) · [测试与验收](docs/TESTING.md) · [构建记录](https://github.com/webhuage-debug/streambridge-desktop/actions/workflows/desktop.yml)
 
 ## 下载安装
 
-根据**操作电脑**在发布页的 Assets 中选择安装包。公开发布页可直接下载。服务器单独使用 Linux x86-64，操作电脑无需安装 Node.js、Git 或单独的 SSH 客户端。
+根据**操作电脑**在发布页的 Assets 中选择以 `StreamGo-` 开头的安装包。公开发布页可直接下载。服务器单独使用 Linux x86-64，操作电脑无需安装 Node.js、Git 或单独的 SSH 客户端。
 
-| 操作电脑 | v1.0.0 安装包后缀 | 如何打开 |
+| 操作电脑 | 安装包后缀 | 如何打开 |
 | --- | --- | --- |
 | Windows x64 | `win-x64.exe` | 双击，按安装向导选择目录 |
 | macOS，Apple 芯片 | `mac-arm64.dmg` | 打开磁盘映像，将应用拖到「应用程序」 |
@@ -48,7 +50,7 @@
 | 0.2.0 | 六个工作区、原版单目标视频任务 | [兼容模式构建](https://github.com/webhuage-debug/streambridge-desktop/actions/runs/48763760575) |
 | 0.3.0 | 独立部署、多账号输出、断开后继续运行、隔离试播和恢复 | [部署测试](https://github.com/webhuage-debug/streambridge-desktop/actions/runs/48777477702) · [同步修复](https://github.com/webhuage-debug/streambridge-desktop/actions/runs/48778509076) |
 
-[按提交查看开发过程](CHANGELOG.md) · [阅读本版说明](docs/releases/v1.0.0.md) · [从源码运行及参与开发](docs/DEVELOPMENT.md)
+[按提交查看开发过程](CHANGELOG.md) · [阅读本版说明](docs/releases/v1.0.1.md) · [从源码运行及参与开发](docs/DEVELOPMENT.md)
 
 ## 兼容与运行说明
 

@@ -1,6 +1,6 @@
-# 使用手册 · v0.3.11
+# StreamGo 即刻推流使用手册
 
-[返回首页](../README.md) · [下载本版](https://github.com/webhuage-debug/streambridge-desktop/releases/tag/v0.3.11) · [完整试跑单](TESTING.md) · [开发日志](../CHANGELOG.md)
+[返回首页](../README.md) · [下载最新版](https://github.com/webhuage-debug/streambridge-desktop/releases/latest) · [测试与验收](TESTING.md) · [开发日志](../CHANGELOG.md)
 
 第一次试用可以只准备一台可管理的 Linux VPS。先让应用在服务器内部发送并接收测试画面，核对断开后是否继续运行。确认正常后再接入真实平台。
 
@@ -11,32 +11,32 @@
 **Windows x64**　打开下载目录的 PowerShell，执行以下命令。第一行计算结果应和第二行开头的 64 位摘要一致，忽略大小写。然后双击 EXE 选择安装目录。
 
 ```powershell
-Get-FileHash .\StreamBridge-0.3.11-win-x64.exe -Algorithm SHA256
-Get-Content .\StreamBridge-0.3.11-win-x64.exe.sha256
+Get-FileHash .\StreamGo-1.0.1-win-x64.exe -Algorithm SHA256
+Get-Content .\StreamGo-1.0.1-win-x64.exe.sha256
 ```
 
 **macOS**　在「关于本机」查看芯片。Apple 芯片用 arm64，Intel 用 x64。进入下载目录，按实际下载的文件选择其中一行。显示 `OK` 后打开 DMG，将应用拖入「应用程序」。
 
 ```sh
-shasum -a 256 -c StreamBridge-0.3.8-mac-arm64.dmg.sha256
-shasum -a 256 -c StreamBridge-0.3.8-mac-x64.dmg.sha256
+shasum -a 256 -c StreamGo-1.0.1-mac-arm64.dmg.sha256
+shasum -a 256 -c StreamGo-1.0.1-mac-x64.dmg.sha256
 ```
 
 **Linux x86-64**　在下载目录先核对摘要，通过后再执行。
 
 ```sh
-sha256sum --check StreamBridge-0.3.8-linux-x86_64.AppImage.sha256
-chmod +x StreamBridge-0.3.8-linux-x86_64.AppImage
-./StreamBridge-0.3.8-linux-x86_64.AppImage
+sha256sum --check StreamGo-1.0.1-linux-x86_64.AppImage.sha256
+chmod +x StreamGo-1.0.1-linux-x86_64.AppImage
+./StreamGo-1.0.1-linux-x86_64.AppImage
 ```
 
-摘要不一致时停止安装，重新从指定版本下载。摘要用于校验文件完整性。Windows 无发行证书签名，macOS 仅临时签名、未公证。被系统策略阻止时请向设备管理员核实，保留系统保护设置。
+摘要不一致时停止安装，重新从指定版本下载。Windows 无发行证书签名，macOS 仅临时签名、未公证。从官方发布页下载并核对 SHA-256 后，如果 macOS 首次启动提示无法验证开发者，可对这个应用单独选择「系统设置 → 隐私与安全性 → 仍要打开」。受组织管理的电脑可能没有此选项。[Apple 首次打开说明](https://support.apple.com/zh-cn/102445)
 
 ## 在应用里更新
 
-打开「设置 → 关于与更新」，点击「检查更新」。发现可下载的新版后，点击带版本号的下载按钮，在圆形进度环上查看百分比。安装包下载并校验后即可安装。仓库私有期间，应用会自动尝试使用本机已登录且有仓库访问权限的 GitHub CLI。连接 VPS 之前也可以更新。
+打开「设置 → 关于与更新」，点击「检查更新」。发现可下载的新版后，点击带版本号的下载按钮，在圆形进度环上查看百分比。安装包下载并校验后即可安装，连接 VPS 之前也可以更新。
 
-在 v0.3.8 过渡到新版时，先勾选「使用本机已登录的 GitHub CLI 检查私有发布」，再点「检查更新 → 更新新版本」。安装 v0.3.11 后，Windows x64 如有匹配本机缓存的差分包会优先下载差分，校验合成后的完整安装器。进度旁会显示下载速度。
+Windows x64 如有匹配本机缓存的差分包会优先下载差分，校验合成后的完整安装器。进度旁会显示下载速度。旧版 StreamBridge 可以从同一入口升级到 StreamGo；v0.3.8 如果仍显示私有发布选项，可直接下载新版安装包。
 
 Windows 会启动安装向导，请等正在进行的素材上传和 VPS 部署完成再安装。macOS 会打开 DMG，退出旧版后将应用拖进「应用程序」。Linux 会打开下载位置，退出旧版后运行新版 AppImage。v0.3.6 及更早版本请先用新版安装包升级一次。
 

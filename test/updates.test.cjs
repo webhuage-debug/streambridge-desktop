@@ -36,7 +36,10 @@ test('updates choose the exact platform asset and require a SHA-256 digest', () 
   const tag = 'v0.3.7';
   const sha256 = 'a'.repeat(64);
   const windows = { name: 'StreamBridge-0.3.7-win-x64.exe', state: 'uploaded', size: 128, digest: 'sha256:' + sha256 };
+  const branded = { ...windows, name: 'StreamGo-0.3.7-win-x64.exe' };
   assert.deepEqual(updateAsset(tag, [windows], 'win32', 'x64'), { tag, name: windows.name, size: 128, sha256 });
+  assert.equal(updateAsset(tag, [windows, branded], 'win32', 'x64').name, branded.name);
+  assert.equal(updateAsset(tag, [{ ...branded, digest: null }, windows], 'win32', 'x64').name, windows.name);
   assert.equal(updateAsset(tag, [windows], 'darwin', 'arm64'), null);
   assert.equal(updateAsset(tag, [{ ...windows, digest: null }], 'win32', 'x64'), null);
   assert.equal(updateAsset(tag, [{ ...windows, state: 'starter' }], 'win32', 'x64'), null);

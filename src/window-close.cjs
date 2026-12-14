@@ -1,5 +1,7 @@
 'use strict';
 
+const { productName } = require('../package.json');
+
 function installCloseActions({ app, window, dialog, makeTray, platform, currentWork,
   requestChoice, getPreference = () => 'ask', savePreference }) {
   let quitting = false;
@@ -62,8 +64,8 @@ function installCloseActions({ app, window, dialog, makeTray, platform, currentW
       const buttons = fromTray ? [exit, cancel] : [background, exit, cancel];
       const options = {
         type: 'question',
-        title: 'StreamBridge Desktop',
-        message: fromTray ? '退出 StreamBridge？' : '关闭 StreamBridge 窗口',
+        title: productName,
+        message: fromTray ? '退出 StreamGo？' : '关闭 StreamGo 窗口',
         detail,
         buttons,
         defaultId: buttons.indexOf(fromTray ? cancel : background),

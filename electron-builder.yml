@@ -1,5 +1,6 @@
 appId: io.github.webhuagedebug.streambridge
-productName: StreamBridge Desktop
+productName: StreamGo 即刻推流
+icon: src/assets/icon.png
 directories:
   output: dist
 files:
@@ -8,9 +9,10 @@ files:
 electronDist: node_modules/electron/dist
 asar: true
 npmRebuild: false
-artifactName: StreamBridge-${version}-${os}-${arch}.${ext}
+artifactName: StreamGo-${version}-${os}-${arch}.${ext}
 win:
   target: nsis
+  executableName: StreamGo
 nsis:
   oneClick: false
   perMachine: false
@@ -26,3 +28,4 @@ mac:
 linux:
   target: AppImage
   category: AudioVideo
+  executableName: streamgo

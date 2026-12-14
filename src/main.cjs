@@ -14,8 +14,12 @@ const { installerHash } = require('./update-delta.cjs');
 const { SavedLogin } = require('./saved-login.cjs');
 const { ClientLog, reason, uploadDetail } = require('./client-log.cjs');
 const { installCloseActions } = require('./window-close.cjs');
+const { productName } = require('../package.json');
 
+// Keep the existing profile directory and Electron safe storage identity across the rebrand.
+app.setName('StreamBridge Desktop');
 const page = path.join(__dirname, 'index.html');
+const iconPath = path.join(__dirname, 'assets', 'icon.png');
 let window;
 let connection;
 let keyPath = null;
@@ -319,7 +323,7 @@ function registerHandlers() {
       const local = await deployment(backend, { action: 'diagnose' }).catch(() => null);
       if (!local) throw new Error(error.message + ' VPS 本机检查也未返回结果。');
       if (!local.reachable) throw new Error('VPS 本机的管理端口 ' + backend.port + ' 未返回健康状态。请核对管理服务状态。');
-      if (!local.compatible) throw new Error('VPS 本机的管理端口 ' + backend.port + ' 未运行匹配的 StreamBridge 服务。');
+      if (!local.compatible) throw new Error('VPS 本机的管理端口 ' + backend.port + ' 未运行匹配的 StreamGo 服务。');
       throw new Error('VPS 本机的管理服务已响应，但 SSH 转发检查未通过。' + error.message);
     }
   }));
@@ -401,9 +405,23 @@ app.whenReady().then(async () => {
   const rendererSession = session.fromPartition('streambridge-local');
   rendererSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   rendererSession.setPermissionCheckHandler(() => false);
+  const icon = nativeImage.createFromPath(iconPath);
+  if (process.platform === 'darwin') {
+    app.setAboutPanelOptions({ applicationName: productName, applicationVersion: app.getVersion(), iconPath });
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      { label: productName, submenu: [
+        { role: 'about', label: `关于 ${productName}` }, { type: 'separator' },
+        { role: 'services' }, { type: 'separator' },
+        { role: 'hide', label: `隐藏 ${productName}` }, { role: 'hideOthers' }, { role: 'unhide' },
+        { type: 'separator' }, { role: 'quit', label: `退出 ${productName}` },
+      ] },
+      { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' },
+    ]));
+  }
   window = new BrowserWindow({
     width: 1080, height: 790, minWidth: 420, minHeight: 500,
-    title: 'StreamBridge Desktop',
+    title: productName,
+    icon,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -427,11 +445,10 @@ app.whenReady().then(async () => {
       updateDownload ? '安装包正在下载。退出软件会中断下载。' : '',
     ].filter(Boolean).join('\n'),
     makeTray(show, quit) {
-      const icon = nativeImage.createFromPath(path.join(__dirname, 'assets', 'tray.png'));
       if (icon.isEmpty()) throw new Error('Tray icon is unavailable');
       const tray = new Tray(icon.resize({ width: 16, height: 16 }));
       try {
-        tray.setToolTip('StreamBridge Desktop');
+        tray.setToolTip(productName);
         tray.setContextMenu(Menu.buildFromTemplate([
           { label: '显示主窗口', click: show },
           { label: '退出软件…', click: quit }
@@ -453,7 +470,7 @@ app.whenReady().then(async () => {
   registerHandlers();
   await window.loadFile(page);
 }).catch(error => {
-  console.error('StreamBridge startup failed:', error.message);
+  console.error('StreamGo startup failed:', error.message);
   app.quit();
 });
 

@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
-  <title>StreamBridge Desktop</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>StreamGo 即刻推流</title>
   <link rel="stylesheet" href="styles.css">
   <script defer src="renderer.js"></script>
 </head>
 <body>
   <header class="appbar">
-    <div class="top"><strong><span class="mark" aria-hidden="true">S</span>StreamBridge</strong><button type="button" data-go="home" id="connection" class="badge">未连接</button></div>
+    <div class="top"><img class="brand" src="assets/wordmark.png" alt="StreamGo 即刻推流" width="146" height="50"><button type="button" data-go="home" id="connection" class="badge">未连接</button></div>
     <nav aria-label="工作区">
       <button data-page="home" aria-current="page"><svg viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>仪表盘</button>
       <button data-page="media"><svg viewBox="0 0 24 24"><path d="M3 18V5h7l2 3h9v3M3 19l3-8h16l-3 8z"/></svg>素材上传</button>
@@ -21,7 +21,7 @@
     </nav>
   </header>
   <main>
-    <header class="title"><div><h1 id="page-title">仪表盘</h1><p id="subtitle"></p></div><span class="badge">v1.0.0 · 正式版</span></header>
+    <header class="title"><div><h1 id="page-title">仪表盘</h1><p id="subtitle"></p></div><span class="badge">v1.0.1 · 正式版</span></header>
     <p id="activity" role="status" hidden></p>
     <p id="message" role="alert" hidden></p>
     <div class="panel syncbar" id="gate" hidden><p id="gate-text"></p><button class="primary" data-go="home" id="gate-action">去连接</button></div>
@@ -39,7 +39,7 @@
           <label>服务器 IP 或域名<input name="host" maxlength="253" placeholder="192.0.2.40" required></label>
           <label>服务器用户名<input name="username" maxlength="64" autocomplete="off" required></label>
           <label>SSH 端口<input name="port" type="number" value="22" min="1" max="65535" required></label>
-          <label>StreamBridge 后台端口<input name="panelPort" type="number" value="15301" min="1" max="65535" required></label>
+          <label>StreamGo 后台端口<input name="panelPort" type="number" value="15301" min="1" max="65535" required></label>
           <label>登录方式<select name="auth" id="auth"><option value="password">密码</option><option value="key">SSH 私钥</option></select></label>
           <label id="password-field">VPS 登录密码<input name="password" type="password" autocomplete="new-password" maxlength="4096" required></label>
         </div>
@@ -71,8 +71,8 @@
       <div class="actions"><button id="inspect">重新检查</button><button id="skip-plan">登录已有服务</button><button data-disconnect>断开 SSH</button></div>
     </section>
     <section id="login-panel" class="panel" hidden>
-      <h2>登录 StreamBridge 后台</h2>
-      <p id="login-hint">填写该服务器上的 StreamBridge 管理账号。</p>
+      <h2>登录 StreamGo 后台</h2>
+      <p id="login-hint">填写该服务器上的 StreamGo 管理账号。</p>
       <form id="login-form">
         <div class="fields" id="login-fields">
           <label>后台用户名<input name="username" autocomplete="off" maxlength="128" required></label>
@@ -203,7 +203,7 @@
         <div class="actions"><button type="button" id="forget-login">忘记已保存的登录</button></div>
       </section>
       <section class="panel" aria-labelledby="update-title">
-        <div class="syncbar"><h2 id="update-title">关于与更新</h2><span id="update-version" class="badge">v1.0.0</span></div>
+        <div class="syncbar"><h2 id="update-title">关于与更新</h2><span id="update-version" class="badge">v1.0.1</span></div>
         <p id="update-status" role="status">正在准备检查更新…</p>
         <details id="update-details" hidden><summary>查看发布说明</summary><p id="update-notes"></p></details>
         <div class="update-transfer" id="update-transfer" hidden>

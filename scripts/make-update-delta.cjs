@@ -21,7 +21,7 @@ async function blocks(file, output) {
 }
 
 async function makeDelta(base, target) {
-  const fileName = /^StreamBridge-(\d+\.\d+\.\d+)-win-x64\.exe$/;
+  const fileName = /^(?:StreamGo|StreamBridge)-(\d+\.\d+\.\d+)-win-x64\.exe$/;
   const from = fileName.exec(path.basename(base))?.[1];
   const to = fileName.exec(path.basename(target))?.[1];
   assert(from && to && from !== to, 'Expected two different versions of the Windows installer');

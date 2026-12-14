@@ -1,4 +1,4 @@
-name: Desktop packages
+name: StreamGo desktop packages
 
 on:
   push:
@@ -100,15 +100,19 @@ jobs:
           $previous = gh release view --repo $env:GITHUB_REPOSITORY --json tagName --jq '.tagName'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($previous -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$' -or $previous -eq $env:TAG) { exit 0 }
-          $base = 'StreamBridge-' + $previous.Substring(1) + '-win-x64.exe'
+          $suffix = $previous.Substring(1) + '-win-x64.exe'
+          $names = gh release view $previous --repo $env:GITHUB_REPOSITORY --json assets --jq '.assets[] | select(.state == "uploaded") | .name'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $base = @("StreamGo-$suffix", "StreamBridge-$suffix") | Where-Object { $_ -cin $names } | Select-Object -First 1
+          if (!$base) { exit 0 }
           gh release download $previous --repo $env:GITHUB_REPOSITORY --pattern $base --dir previous
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $target = 'StreamBridge-' + $env:TAG.Substring(1) + '-win-x64.exe'
+          $target = 'StreamGo-' + $env:TAG.Substring(1) + '-win-x64.exe'
           node scripts/make-update-delta.cjs "previous/$base" "dist/$target"
       - name: Upload installer
         uses: actions/upload-artifact@v7
         with:
-          name: StreamBridge-${{ matrix.artifact }}
+          name: StreamGo-${{ matrix.artifact }}
           path: |
             dist/*.${{ matrix.extension }}
             dist/*.${{ matrix.extension }}.sha256
@@ -134,7 +138,7 @@ jobs:
         run: test -s "docs/releases/$TAG.md"
       - uses: actions/download-artifact@v8
         with:
-          pattern: StreamBridge-*
+          pattern: StreamGo-*
           merge-multiple: true
           path: release
       - name: Check all four installers and matching checksums
@@ -145,7 +149,7 @@ jobs:
           test "${#files[@]}" -ge 8
           test "${#files[@]}" -le 9
           for suffix in win-x64.exe mac-arm64.dmg mac-x64.dmg linux-x86_64.AppImage; do
-            file="StreamBridge-${TAG#v}-$suffix"
+            file="StreamGo-${TAG#v}-$suffix"
             sha256sum "$file" | diff - "$file.sha256"
           done
       - name: Publish installers and verify downloaded release assets
@@ -157,22 +161,37 @@ jobs:
           if [[ "$TAG" == *-* ]]; then flags=(--prerelease); fi
           gh_args=(--repo "$GITHUB_REPOSITORY")
           notes="docs/releases/$TAG.md"
+          windows="StreamGo-${TAG#v}-win-x64.exe"
           existing=0
           if published=$(gh release view "$TAG" "${gh_args[@]}" --json assets --jq '.assets[] | select(.state == "uploaded") | .name'); then
             existing=1
-            windows="StreamBridge-${TAG#v}-win-x64.exe"
-            missing=()
-            for file in release/*; do
-              name=${file##*/}
-              if grep -Fxq -- "$name" <<< "$published"; then continue; fi
-              # A delta from this build applies only to the Windows installer built with it.
-              if [[ "$name" == *.delta.gz ]] && grep -Fxq -- "$windows" <<< "$published"; then continue; fi
-              missing+=("$file")
-            done
+          fi
+
+          missing=()
+          mkdir compatibility
+          for file in release/*; do
+            name=${file##*/}
+            # A rebuilt delta applies only to the Windows installer built alongside it.
+            if [[ "$name" == *.delta.gz ]] && grep -Fxq -- "$windows" <<< "$published"; then continue; fi
+            if ! grep -Fxq -- "$name" <<< "$published"; then missing+=("$file"); fi
+            if [[ "$name" == *.sha256 ]]; then continue; fi
+
+            # Existing clients match the original asset names, so mirror the exact bytes.
+            legacy="StreamBridge-${name#StreamGo-}"
+            if grep -Fxq -- "$legacy" <<< "$published"; then continue; fi
+            if grep -Fxq -- "$name" <<< "$published"; then
+              gh release download "$TAG" --pattern "$name" --output "compatibility/$legacy" "${gh_args[@]}"
+            else
+              ln "$file" "compatibility/$legacy"
+            fi
+            missing+=("compatibility/$legacy")
+          done
+
+          if ((existing)); then
             if ((${#missing[@]})); then gh release upload "$TAG" "${missing[@]}" "${gh_args[@]}"; fi
           else
-            gh release create "$TAG" release/* "${gh_args[@]}" --verify-tag \
-              --title "StreamBridge Desktop $TAG" --notes-file "$notes" "${flags[@]}"
+            gh release create "$TAG" "${missing[@]}" "${gh_args[@]}" --verify-tag \
+              --title "StreamGo 即刻推流 $TAG" --notes-file "$notes" "${flags[@]}"
           fi
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir verified
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" \
@@ -181,10 +200,11 @@ jobs:
             cd verified
             sha256sum --strict --check ../manifest.sha256
             for suffix in win-x64.exe mac-arm64.dmg mac-x64.dmg linux-x86_64.AppImage; do
-              file="StreamBridge-${TAG#v}-$suffix"
+              file="StreamGo-${TAG#v}-$suffix"
               sha256sum "$file" | diff - "$file.sha256"
+              cmp "$file" "StreamBridge-${TAG#v}-$suffix"
             done
           )
           if ((existing)); then
-            gh release edit "$TAG" "${gh_args[@]}" --title "StreamBridge Desktop $TAG" --notes-file "$notes"
+            gh release edit "$TAG" "${gh_args[@]}" --title "StreamGo 即刻推流 $TAG" --notes-file "$notes"
           fi

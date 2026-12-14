@@ -1,8 +1,13 @@
-# StreamBridge Desktop 开发日志
+# StreamGo 即刻推流开发日志
 
 [项目首页](README.md) · [使用手册](docs/USER_GUIDE.md) · [开发说明](docs/DEVELOPMENT.md) · [测试与验收](docs/TESTING.md) · [版本下载](https://github.com/webhuage-debug/streambridge-desktop/releases)
 
 以下按北京时间记录仓库各阶段的开发历程。0.1.0 和 0.2.0 为开发阶段版本，首次在 Releases 提供安装包的版本为 v0.3.0。
+
+## v1.0.1 · StreamGo 即刻推流
+
+- 软件采用定稿的中英文名称和标志，更新了桌面窗口、托盘、安装图标和项目文档。
+- 原有桌面更新入口、连接配置、日志和 VPS 管理服务继续适用。[发布说明](docs/releases/v1.0.1.md)
 
 ## 2026-12-14 · v1.0.0 正式版
 
