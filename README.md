@@ -2,7 +2,7 @@
 
 在 Windows、macOS 或 Linux 上管理自己的直播服务器。桌面端内置 SSH，负责部署、上传视频、选择平台账号和查看进度。VPS 负责读取素材并持续推流。**上传完成、任务启动后，可以退出桌面端。要结束直播，请在「直播任务」里手动停止。**
 
-[Windows v0.3.11 发布](https://github.com/webhuage-debug/streambridge-desktop/releases/tag/v0.3.11) · [使用手册](docs/USER_GUIDE.md) · [完整开发日志](CHANGELOG.md) · [开发说明](docs/DEVELOPMENT.md) · [测试与验收](docs/TESTING.md) · [构建记录](https://github.com/webhuage-debug/streambridge-desktop/actions/workflows/desktop.yml)
+[Windows v0.3.16 发布](https://github.com/webhuage-debug/streambridge-desktop/releases/tag/v0.3.16) · [使用手册](docs/USER_GUIDE.md) · [完整开发日志](CHANGELOG.md) · [开发说明](docs/DEVELOPMENT.md) · [测试与验收](docs/TESTING.md) · [构建记录](https://github.com/webhuage-debug/streambridge-desktop/actions/workflows/desktop.yml)
 
 ## 下载安装
 
@@ -10,7 +10,7 @@
 
 | 操作电脑 | 可下载版本 | 如何打开 |
 | --- | --- | --- |
-| Windows x64 | [v0.3.11 EXE](https://github.com/webhuage-debug/streambridge-desktop/releases/download/v0.3.11/StreamBridge-0.3.11-win-x64.exe) | 双击，按安装向导选择目录 |
+| Windows x64 | [v0.3.16 EXE](https://github.com/webhuage-debug/streambridge-desktop/releases/download/v0.3.16/StreamBridge-0.3.16-win-x64.exe) | 双击，按安装向导选择目录 |
 | macOS，Apple 芯片 | [v0.3.8 ARM64 DMG](https://github.com/webhuage-debug/streambridge-desktop/releases/download/v0.3.8/StreamBridge-0.3.8-mac-arm64.dmg) | 打开磁盘映像，将应用拖到「应用程序」 |
 | macOS，Intel 处理器 | [v0.3.8 Intel DMG](https://github.com/webhuage-debug/streambridge-desktop/releases/download/v0.3.8/StreamBridge-0.3.8-mac-x64.dmg) | 在「关于本机」确认处理器类型 |
 | Linux x86-64 | [v0.3.8 AppImage](https://github.com/webhuage-debug/streambridge-desktop/releases/download/v0.3.8/StreamBridge-0.3.8-linux-x86_64.AppImage) | 赋予文件执行权限后运行 |
@@ -32,8 +32,8 @@
 | 分区 | 可以做什么 |
 | --- | --- |
 | 仪表盘 | 部署或连接 VPS，同步素材数、发送路数、需关注的输出、资源用量和每路进度 |
-| 素材上传 | 选择文件、查看进度、校验并复用服务器素材 |
-| 直播任务 | 单次或循环播放，选择多个目标，控制启停及异常恢复 |
+| 素材上传 | 上传文件、保留并校验原片、管理推流素材和原片 |
+| 直播任务 | 编排多段视频、单次或循环播放、选择多个目标、控制启停及异常恢复 |
 | 推流目标 | 按平台和账号保存目标，停用相关任务后可更新密钥 |
 | 日志 | 按级别、时间、任务查找运行事件 |
 | 设置 | 调整主题和同步周期，管理后台密码与二步验证 |
@@ -46,7 +46,7 @@
 | 0.2.0 | 六个工作区、原版单目标视频任务 | [兼容模式构建](https://github.com/webhuage-debug/streambridge-desktop/actions/runs/48763760575) |
 | 0.3.0 | 独立部署、多账号输出、断开后继续运行、隔离试播和恢复 | [部署测试](https://github.com/webhuage-debug/streambridge-desktop/actions/runs/48777477702) · [同步修复](https://github.com/webhuage-debug/streambridge-desktop/actions/runs/48778509076) |
 
-[按提交查看开发过程](CHANGELOG.md) · [阅读本版说明](docs/releases/v0.3.11.md) · [从源码运行及参与开发](docs/DEVELOPMENT.md)
+[按提交查看开发过程](CHANGELOG.md) · [阅读本版说明](docs/releases/v0.3.16.md) · [从源码运行及参与开发](docs/DEVELOPMENT.md)
 
 ## 试用范围
 
