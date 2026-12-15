@@ -1,7 +1,9 @@
 """Isolated, non-publishing regression for the packaged controller and worker."""
 import hashlib
+import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -150,6 +152,71 @@ def verify_playlist_and_deletion():
     print("PASS ordered playlist, one-shot and loop, source protection and shared-file deletion",flush=True)
 
 
+def verify_adaptive_outputs():
+    path = ROOT / "long-gop.mkv"
+    subprocess.run([FF, "-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=1440x810:r=30",
+                    "-t", "6.4", "-c:v", "libx264", "-threads", "1", "-g", "200", "-an", str(path)],
+                   check=True, timeout=30)
+    blob = path.read_bytes()
+    digest = hashlib.sha256(blob).hexdigest()
+    source_headers = {**headers, "X-SHA256": digest, "X-Filename": path.name, "X-Source-Only": "1"}
+    original = api.post("/v1/media/lossless", data=blob, headers=source_headers)
+    assert original.status_code == 200 and original.json["digest"] == digest and "importId" not in original.json
+    again = api.post("/v1/media/lossless", data=blob, headers=source_headers)
+    assert again.json["id"] == original.json["id"]
+    assert (ROOT / digest).read_bytes() == blob
+    assert api.post("/v1/job", headers=headers, data=dict(name="legacy", asset=original.json["id"],
+                    target="1")).status_code == 409
+    control_task = state()["tasks"][-1]
+    post("control", id=control_task["id"], revision=control_task["revision"], command="start")
+    running = wait(lambda s: all(o["received"] for o in s["tasks"][-1]["outputs"]))["tasks"][-1]
+    receivers = []
+    try:
+        specs = [("facebook", 1280, 720, 30, 2), ("x", 1280, 720, 30, 3), ("tiktok", 720, 1280, 25, 2)]
+        for platform, *_ in specs:
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                port = sock.getsockname()[1]
+            url = f"rtmp://127.0.0.1:{port}/live"
+            capture = ROOT / (platform + ".flv")
+            receiver = subprocess.Popen([FF, "-nostdin", "-v", "error", "-listen", "1", "-i", url + "/test",
+                                         "-c", "copy", "-f", "flv", str(capture)], stderr=subprocess.DEVNULL)
+            receivers.append((receiver, capture))
+            post("target", name=platform, url=url, key="test", platform=platform)
+        targets = [t["id"] for t in state()["targets"] if t["name"] in {s[0] for s in specs}]
+        post("job", name="adaptive", asset=original.json["id"], target=targets, adaptive="on", loop="off")
+        queued = state()["tasks"][0]
+        assert not queued["canStart"] and all(o["preparation"]["state"] == "queued" for o in queued["outputs"])
+        assert api.post("/v1/control", headers=headers, data=dict(id=queued["id"], revision=queued["revision"],
+                        command="start")).status_code == 409
+        current = state()["tasks"][-1]
+        assert [o["run"] for o in current["outputs"]] == [o["run"] for o in running["outputs"]]
+        post("control", id=current["id"], revision=current["revision"], command="stop")
+        wait(lambda s: s["tasks"][0]["canStart"], 70)
+        control("start")
+        wait(lambda s: all(o["state"] == "done" for o in outputs(s)), 30)
+        for (receiver, capture), (platform, width, height, fps, interval) in zip(receivers, specs):
+            receiver.wait(timeout=10)
+            stream = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries",
+                "stream=codec_name,width,height,r_frame_rate", "-of", "json", str(capture)], timeout=10))["streams"]
+            assert stream[0] == dict(codec_name="h264", width=width, height=height, r_frame_rate=f"{fps}/1"), (platform, stream)
+            assert stream[1]["codec_name"] == "aac", stream
+            packets = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                "-show_packets", "-show_entries", "packet=pts_time,flags", "-of", "json", str(capture)], timeout=10))["packets"]
+            keyframes = [float(p["pts_time"]) for p in packets if p["flags"].startswith("K")]
+            assert len(keyframes) >= 3 and all(abs(y - x - interval) < .06 for x, y in zip(keyframes, keyframes[1:])), keyframes
+        post("job", name="reuse", asset=original.json["id"], target=targets, adaptive="on", loop="off")
+        assert state()["tasks"][0]["canStart"]
+        with db() as c:
+            assert c.execute("SELECT COUNT(*) FROM live_cache").fetchone()[0] == 3
+        print("PASS one source, gated start, three RTMP profiles, original integrity and rendition reuse", flush=True)
+    finally:
+        for receiver, _ in receivers:
+            if receiver.poll() is None:
+                receiver.terminate()
+                receiver.wait(timeout=10)
+
+
 try:
     assert api.get("/v1/snapshot", headers=headers).status_code == 401
     headers["Authorization"] = post("login", username="sbadmin", password=password)["token"]
@@ -226,6 +293,7 @@ try:
     assert state()["online"]
     print("PASS manual recovery hold, one-shot completion and MFA invalidation", flush=True)
     verify_playlist_and_deletion()
+    verify_adaptive_outputs()
 finally:
     if proc and proc.poll() is None:
         shutdown()

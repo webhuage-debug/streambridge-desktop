@@ -41,6 +41,9 @@ LIVE_PROFILES = {
     "x": (1280, 720, 30, 3, 9000, "X 横屏"),
     "tiktok": (720, 1280, 25, 2, 2500, "TikTok 竖屏"),
 }
+LIVE_REVISION = 1
+PLATFORMS = {"facebook": "standard", "youtube": "standard", "twitch": "standard",
+             "x": "x", "tiktok": "tiktok", "custom": "standard"}
 
 
 def bad(message, code=400):
@@ -67,11 +70,25 @@ def ensure_controller_schema():
                     state TEXT NOT NULL, message TEXT NOT NULL DEFAULT '')""")
                 c.execute("""CREATE TABLE IF NOT EXISTS playlist_items (job INTEGER REFERENCES playlists(job),
                     position INTEGER NOT NULL, media INTEGER NOT NULL REFERENCES media(id), PRIMARY KEY(job,position))""")
-                c.execute("UPDATE playlists SET state='failed',message='管理服务重启，请重新创建任务。' WHERE state='preparing'")
+                if "media" not in {row[1] for row in c.execute("PRAGMA table_info(outputs)")}:
+                    c.execute("ALTER TABLE outputs ADD COLUMN media INTEGER REFERENCES media(id)")
+                c.execute("CREATE TABLE IF NOT EXISTS worker_protocol (id INTEGER PRIMARY KEY, owner TEXT NOT NULL)")
+                c.execute("CREATE TABLE IF NOT EXISTS target_platforms (target INTEGER PRIMARY KEY REFERENCES targets(id), platform TEXT NOT NULL)")
+                c.execute("""CREATE TABLE IF NOT EXISTS live_cache (spec TEXT PRIMARY KEY, profile TEXT NOT NULL,
+                          state TEXT NOT NULL, media INTEGER REFERENCES media(id), reason TEXT NOT NULL DEFAULT '')""")
+                c.execute("""CREATE TABLE IF NOT EXISTS output_plans (output INTEGER PRIMARY KEY REFERENCES outputs(id),
+                          spec TEXT NOT NULL REFERENCES live_cache(spec))""")
+                c.execute("""CREATE TABLE IF NOT EXISTS plan_sources (job INTEGER REFERENCES jobs(id), position INTEGER,
+                          media INTEGER NOT NULL REFERENCES media(id), digest TEXT NOT NULL, PRIMARY KEY(job,position))""")
+                c.execute("CREATE TABLE IF NOT EXISTS source_only_media (media INTEGER PRIMARY KEY REFERENCES media(id))")
+                c.execute("UPDATE live_cache SET state='queued' WHERE state='preparing'")
+                c.execute("""UPDATE playlists SET state='failed',message='管理服务重启，请重新创建任务。'
+                             WHERE state='preparing' AND job NOT IN (SELECT job FROM plan_sources)""")
             for folder in ROOT.glob("playlist-build-*"):
                 if re.fullmatch(r"playlist-build-[0-9a-f]{32}", folder.name) and folder.is_dir() and not folder.is_symlink():
                     shutil.rmtree(folder, ignore_errors=True)
             schema_ready = True
+            threading.Thread(target=watch_preparation, name="streamgo-preparation", daemon=True).start()
 
 
 def field(key, limit=100):
@@ -109,8 +126,32 @@ def no_cache(response):
 
 @app.get("/health/live")
 def health():
+    ensure_controller_schema()
     with db() as c:
-        return jsonify(service="streambridge", version=VERSION, online=healthy(c), mediaImport=True, losslessMedia=True)
+        return jsonify(service="streambridge", version=VERSION, online=healthy(c), mediaImport=True, losslessMedia=True,
+                       targetProfiles=adaptive_ready(c))
+
+
+def adaptive_ready(c):
+    return healthy(c) and bool(c.execute("""SELECT 1 FROM sqlite_master WHERE type='table' AND name='worker_protocol'""").fetchone()
+        and c.execute("SELECT 1 FROM worker_protocol p JOIN heartbeat h ON h.owner=p.owner WHERE p.id=1").fetchone())
+
+
+def infer_platform(destination):
+    if not destination:
+        return "internal"
+    host = (urlsplit(destination).hostname or "").rstrip(".").lower()
+    for platform, domains in (("facebook", ("facebook.com",)), ("youtube", ("youtube.com", "google.com")),
+                              ("twitch", ("twitch.tv",)), ("x", ("pscp.tv", "x.com", "twitter.com")),
+                              ("tiktok", ("tiktok.com", "tiktokv.com"))):
+        if any(host == domain or host.endswith("." + domain) for domain in domains):
+            return platform
+    return "custom"
+
+
+def target_platform(c, target_id, destination):
+    row = c.execute("SELECT platform FROM target_platforms WHERE target=?", (target_id,)).fetchone()
+    return row[0] if row else infer_platform(destination)
 
 
 def verify(account, password, code):
@@ -196,6 +237,7 @@ def history(c):
 @app.get("/v1/snapshot")
 def status():
     ensure_controller_schema()
+    wake_preparer()
     cleanup_media()
     with db() as c:
         workspace = snapshot(c)
@@ -209,11 +251,37 @@ def status():
         workspace["tasks"] = [dict(task, playlist=playlists.get(task["id"]), canDelete=task["id"] not in busy
                                   and playlists.get(task["id"], {}).get("state") != "preparing")
                               for task in workspace["tasks"] if task["id"] not in deleted]
+        plans = {}
+        for row in c.execute("""SELECT o.job,r.profile,r.state,r.reason FROM output_plans p JOIN outputs o ON o.id=p.output
+                              JOIN live_cache r ON r.spec=p.spec ORDER BY o.id"""):
+            plans.setdefault(str(row["job"]), []).append(dict(profile=row["profile"], state=row["state"],
+                reason=row["reason"], label=LIVE_PROFILES[row["profile"]][-1]))
+        capable = adaptive_ready(c)
+        preparing = c.execute("SELECT 1 FROM live_cache WHERE state='preparing' LIMIT 1").fetchone()
+        for task in workspace["tasks"]:
+            if preparing and not task["active"]:
+                task["canStart"] = False
+            if task["id"] in plans:
+                for output, item in zip(task["outputs"], plans[task["id"]]):
+                    output["preparation"] = item
+                task["canStart"] = capable and not preparing and all(item["state"] == "ready" for item in plans[task["id"]])
+                task["canDelete"] = task["canDelete"] and all(item["state"] != "preparing" for item in plans[task["id"]])
+                task["playlistNames"] = [row[0] for row in c.execute("""SELECT m.name FROM plan_sources s
+                    JOIN media m ON m.id=s.media WHERE s.job=? ORDER BY position""", (task["id"],))]
+        for item, row in zip(workspace["targets"], c.execute("SELECT id,destination FROM targets ORDER BY id")):
+            item["platform"] = platform = target_platform(c, row["id"], row["destination"])
+            item["profile"] = LIVE_PROFILES[PLATFORMS.get(platform, "standard")][-1]
+            override = c.execute("SELECT platform FROM target_platforms WHERE target=?", (row["id"],)).fetchone()
+            item["platformOverride"] = override[0] if override else ""
         original_digests = {row[0] for row in c.execute("SELECT digest FROM media_originals")}
         references = {}
         for row in c.execute("""SELECT j.media,j.id,j.name FROM jobs j WHERE j.id NOT IN (SELECT job FROM deleted_jobs)
                                 UNION SELECT i.media,j.id,j.name FROM playlist_items i JOIN jobs j ON i.job=j.id
-                                WHERE j.id NOT IN (SELECT job FROM deleted_jobs)"""):
+                                WHERE j.id NOT IN (SELECT job FROM deleted_jobs)
+                                UNION SELECT s.media,j.id,j.name FROM plan_sources s JOIN jobs j ON j.id=s.job
+                                WHERE j.id NOT IN (SELECT job FROM deleted_jobs)
+                                UNION SELECT o.media,j.id,j.name FROM outputs o JOIN jobs j ON j.id=o.job
+                                WHERE o.media IS NOT NULL AND j.id NOT IN (SELECT job FROM deleted_jobs)"""):
             references.setdefault(str(row[0]), []).append(dict(id=str(row[1]),name=row[2]))
         visible = {str(row[0]) for row in c.execute(f"SELECT id FROM media WHERE {VISIBLE_MEDIA}")}
         workspace["assets"] = [dict(asset, usedBy=references.get(asset["id"], []),
@@ -225,7 +293,8 @@ def status():
                                        keepsAsset=row["digest"] in asset_digests)
                                   for row in c.execute("SELECT digest,size,name,media FROM media_originals ORDER BY rowid DESC")]
         workspace["mediaManagement"] = True
-        workspace["liveProfiles"] = True
+        workspace["adaptiveTasks"] = True
+        workspace["adaptiveWorker"] = capable
         user = c.execute("SELECT instance,totp IS NOT NULL FROM account").fetchone()
         events = history(c)
     resources = dict(cpu=psutil.cpu_percent(), memory=psutil.virtual_memory().percent,
@@ -236,6 +305,7 @@ def status():
 
 @app.post("/v1/target")
 def target():
+    ensure_controller_schema()
     url = field("url", 2048)
     parts = urlsplit(url)
     key = field("key", 4096)
@@ -243,19 +313,35 @@ def target():
             or parts.query or parts.fragment or parts.port == 0 or any(ch.isspace() for ch in url+key)):
         return bad("请检查 RTMP 或 RTMPS 地址和流密钥。")
     destination = url.rstrip("/") + "/" + key.lstrip("/")
+    platform = request.form.get("platform", "")
+    if platform and platform not in PLATFORMS:
+        return bad("请选择有效的直播平台。")
     with db(True) as c:
         ident = request.form.get("id")
         if ident:
             if c.execute("SELECT 1 FROM outputs WHERE target=? AND (wanted OR state='stopping')", (ident,)).fetchone():
                 return bad("请先停止使用此目标的任务。", 409)
+            selected = c.execute("SELECT platform FROM target_platforms WHERE target=?", (ident,)).fetchone()
+            effective = platform or infer_platform(destination)
+            if "platform" not in request.form and selected:
+                effective = selected[0]
+            if c.execute("""SELECT 1 FROM outputs o JOIN output_plans p ON p.output=o.id
+                         JOIN live_cache r ON r.spec=p.spec WHERE o.target=? AND r.profile<>?
+                         AND o.job NOT IN (SELECT job FROM deleted_jobs) LIMIT 1""",
+                         (ident, PLATFORMS.get(effective, "standard"))).fetchone():
+                return bad("此目标已有任务使用不同的推流规格。请添加新目标，或先删除引用此目标的任务。", 409)
             if not c.execute("UPDATE targets SET name=?,destination=? WHERE id=? AND destination IS NOT NULL",
                              (field("name"), destination, ident)).rowcount:
                 return bad("目标不存在。")
             c.execute("UPDATE jobs SET revision=revision+1 WHERE id IN (SELECT job FROM outputs WHERE target=?)", (ident,))
             audit(c, "已更新推流目标", "success")
         else:
-            c.execute("INSERT INTO targets(name,destination) VALUES(?,?)", (field("name"), destination))
+            ident = c.execute("INSERT INTO targets(name,destination) VALUES(?,?)", (field("name"), destination)).lastrowid
             audit(c, "已添加推流目标", "success")
+        if "platform" in request.form:
+            c.execute("DELETE FROM target_platforms WHERE target=?", (ident,))
+            if platform:
+                c.execute("INSERT INTO target_platforms VALUES(?,?)", (ident, platform))
     return jsonify(ok=True)
 
 
@@ -282,6 +368,11 @@ def new_job():
     profile = request.form.get("liveProfile", "standard")
     if not assets:
         return bad("请选择视频素材。")
+    if request.form.get("adaptive") == "on":
+        return create_adaptive_job(name, assets, targets, loop, recover)
+    with db() as c:
+        if any(c.execute("SELECT 1 FROM source_only_media WHERE media=?", (ident,)).fetchone() for ident in assets):
+            return bad("这份原片需要通过支持平台适配的客户端创建任务。", 409)
     if len(assets) > 1:
         if profile not in LIVE_PROFILES:
             return bad("请选择有效的片单推流规格。")
@@ -300,6 +391,30 @@ def operate():
             revision, command = field("revision"), field("command")
             if c.execute("SELECT 1 FROM deleted_jobs WHERE job=?", (job,)).fetchone():
                 raise ValueError("任务已删除，请刷新列表。")
+            if command in ("start", "delete", "prepare"):
+                rows = c.execute("""SELECT DISTINCT r.spec,r.state FROM outputs o JOIN output_plans p ON p.output=o.id
+                                   JOIN live_cache r ON r.spec=p.spec WHERE o.job=?""", (job,)).fetchall()
+                if command == "start" and rows and (not adaptive_ready(c) or any(r["state"] != "ready" for r in rows)):
+                    raise ValueError("任务的各路推流副本还未全部就绪，或执行服务尚未升级。")
+                if command == "start" and rows:
+                    missing = c.execute("""SELECT DISTINCT r.spec,m.digest FROM outputs o JOIN output_plans p ON p.output=o.id
+                                JOIN live_cache r ON r.spec=p.spec LEFT JOIN media m ON m.id=o.media WHERE o.job=?""", (job,)).fetchall()
+                    missing = [row["spec"] for row in missing if not row["digest"] or not (ROOT / row["digest"]).is_file()]
+                    if missing:
+                        c.executemany("UPDATE live_cache SET state='failed',reason='推流副本文件缺失，请重试准备。' WHERE spec=?",
+                                      ((spec,) for spec in missing))
+                        raise ValueError("任务的推流副本文件缺失，请重试准备。")
+                if command == "start" and c.execute("SELECT 1 FROM live_cache WHERE state='preparing'").fetchone():
+                    raise ValueError("任务正在等待转码结束，请稍后启动。")
+                if command == "delete" and any(r["state"] == "preparing" for r in rows):
+                    raise ValueError("任务正在生成推流副本，请稍后删除。")
+                if command == "prepare":
+                    current = c.execute("SELECT revision FROM jobs WHERE id=?", (job,)).fetchone()
+                    if not current or str(current[0]) != revision or not any(r["state"] == "failed" for r in rows):
+                        raise ValueError("任务已变化，或没有需要重试的副本。")
+                    c.executemany("UPDATE live_cache SET state='queued',reason='' WHERE spec=? AND state='failed'",
+                                  ((row["spec"],) for row in rows))
+                    c.execute("UPDATE jobs SET revision=revision+1 WHERE id=?", (job,))
             playlist = c.execute("SELECT state FROM playlists WHERE job=?", (job,)).fetchone()
             if playlist and (playlist[0] == "preparing" or command == "start" and playlist[0] != "ready"):
                 raise ValueError("任务的片单还未准备就绪。")
@@ -314,13 +429,16 @@ def operate():
                     JOIN playlist_media p ON p.media=m.id WHERE j.id=?""", (job,)).fetchone()
                 if renditions and not media_in_use(c, renditions[0]):
                     retire_media(c, renditions[0], renditions[1])
+                prune_live_cache(c)
                 audit(c, "已从列表删除任务", "warning", job)
-            else:
+            elif command != "prepare":
                 control(c, job, revision, command)
         except ValueError as exc:
             return bad(str(exc) if str(exc).startswith(("任务","执行","无效")) else "任务参数错误。", 409)
     if command == "delete":
         cleanup_media()
+    if command == "prepare":
+        wake_preparer()
     return jsonify(ok=True)
 
 
@@ -340,8 +458,27 @@ def register(c, file, digest, name, playlist=False):
 
 def media_in_use(c, ident):
     return c.execute("""SELECT 1 FROM jobs j WHERE j.id NOT IN (SELECT job FROM deleted_jobs)
-                        AND (j.media=? OR EXISTS (SELECT 1 FROM playlist_items i WHERE i.job=j.id AND i.media=?))
-                        LIMIT 1""", (ident, ident)).fetchone() is not None
+                        AND (j.media=? OR EXISTS (SELECT 1 FROM playlist_items i WHERE i.job=j.id AND i.media=?)
+                        OR EXISTS (SELECT 1 FROM outputs o WHERE o.job=j.id AND o.media=?)
+                        OR EXISTS (SELECT 1 FROM plan_sources s WHERE s.job=j.id AND s.media=?))
+                        LIMIT 1""", (ident, ident, ident, ident)).fetchone() is not None
+
+
+def prune_live_cache(c):
+    # Retain a few idle copies for subsequent jobs and release older derivatives.
+    unused = c.execute("""SELECT r.spec,r.media,m.digest,EXISTS(SELECT 1 FROM playlist_media d WHERE d.media=r.media) AS generated
+                        FROM live_cache r LEFT JOIN media m ON m.id=r.media WHERE NOT EXISTS (
+                            SELECT 1 FROM output_plans p JOIN outputs o ON o.id=p.output
+                            WHERE p.spec=r.spec AND o.job NOT IN (SELECT job FROM deleted_jobs))
+                        ORDER BY r.rowid DESC""").fetchall()
+    for index, row in enumerate(unused):
+        if index < 4 and row["media"]:
+            continue
+        c.execute("DELETE FROM output_plans WHERE spec=?", (row["spec"],))
+        c.execute("DELETE FROM live_cache WHERE spec=?", (row["spec"],))
+        if row["generated"] and not media_in_use(c, row["media"]) and not c.execute(
+                "SELECT 1 FROM live_cache WHERE media=?", (row["media"],)).fetchone():
+            retire_media(c, row["media"], row["digest"])
 
 
 def retire_media(c, ident, digest):
@@ -363,8 +500,9 @@ def cleanup_media():
         with db(True) as c:
             for (digest,) in pending:
                 shared = c.execute("""SELECT 1 FROM media_originals WHERE digest=? UNION ALL
-                    SELECT 1 FROM media WHERE digest=? AND id NOT IN (SELECT media FROM removed_media) LIMIT 1""",
-                                   (digest, digest)).fetchone()
+                    SELECT 1 FROM media WHERE digest=? AND id NOT IN (SELECT media FROM removed_media) UNION ALL
+                    SELECT 1 FROM plan_sources WHERE digest=? AND job NOT IN (SELECT job FROM deleted_jobs) LIMIT 1""",
+                                   (digest, digest, digest)).fetchone()
                 if not shared:
                     try:
                         (ROOT / digest).unlink(missing_ok=True)
@@ -449,6 +587,117 @@ def ffmpeg_input(file, formats):
             "-format_whitelist", formats, "-threads", "1", "-i", str(file)]
 
 
+def create_adaptive_job(name, assets, targets, loop, recover):
+    if not 1 <= len(assets) <= 20:
+        return bad("片单可选择 1 至 20 段素材。")
+    with db(True) as c:
+        if not adaptive_ready(c):
+            return bad("请在执行服务空闲时升级后再创建平台适配任务。", 409)
+        sources = []
+        for ident in assets:
+            row = c.execute(f"SELECT id,digest FROM media WHERE id=? AND {VISIBLE_MEDIA}", (ident,)).fetchone()
+            if not row:
+                return bad("素材已变化，请重新选择。", 409)
+            originals = c.execute("""SELECT digest FROM media_originals WHERE media=?
+                          UNION SELECT original FROM media_renditions WHERE media=? LIMIT 2""", (ident, ident)).fetchall()
+            digest = row["digest"]
+            if len(originals) == 1 and (ROOT / originals[0][0]).is_file():
+                digest = originals[0][0]
+            if not (ROOT / digest).is_file():
+                return bad("素材文件缺失，请重新选择。", 409)
+            sources.append(digest)
+        job = create_job(c, name, assets[0], targets, loop, recover)
+        c.executemany("INSERT INTO plan_sources VALUES(?,?,?,?)",
+                      ((job, i, ident, digest) for i, (ident, digest) in enumerate(zip(assets, sources))))
+        for row in c.execute("""SELECT o.id,o.target,t.destination FROM outputs o JOIN targets t ON t.id=o.target
+                                 WHERE o.job=?""", (job,)).fetchall():
+            profile = PLATFORMS.get(target_platform(c, row["target"], row["destination"]), "standard")
+            spec = hashlib.sha256(json.dumps([LIVE_REVISION, profile, sources]).encode()).hexdigest()
+            cached = c.execute("SELECT state,media FROM live_cache WHERE spec=?", (spec,)).fetchone()
+            if cached and cached["state"] == "ready":
+                media = c.execute("SELECT id,digest FROM media WHERE id=? AND id NOT IN (SELECT media FROM removed_media)",
+                                  (cached["media"],)).fetchone()
+                if media and (ROOT / media["digest"]).is_file():
+                    c.execute("UPDATE outputs SET media=? WHERE id=?", (media["id"], row["id"]))
+                else:
+                    c.execute("UPDATE live_cache SET state='queued',media=NULL WHERE spec=?", (spec,))
+            else:
+                c.execute("INSERT OR IGNORE INTO live_cache(spec,profile,state) VALUES(?,?,'queued')", (spec, profile))
+            c.execute("INSERT INTO output_plans VALUES(?,?)", (row["id"], spec))
+    wake_preparer()
+    return jsonify(ok=True)
+
+
+def wake_preparer():
+    with db() as c:
+        if not c.execute("SELECT 1 FROM live_cache WHERE state='queued' LIMIT 1").fetchone():
+            return
+    if not upload_lock.acquire(False):
+        return
+    handed_off = False
+    try:
+        with db(True) as c:
+            if not adaptive_ready(c) or c.execute(f"SELECT 1 FROM outputs WHERE {BUSY_OUTPUT} LIMIT 1").fetchone():
+                return
+            plan = c.execute("""SELECT r.spec,r.profile,o.job FROM live_cache r JOIN output_plans p ON p.spec=r.spec
+                     JOIN outputs o ON o.id=p.output WHERE r.state='queued'
+                     AND o.job NOT IN (SELECT job FROM deleted_jobs) ORDER BY r.rowid LIMIT 1""").fetchone()
+            if not plan:
+                return
+            sources = [ROOT / row[0] for row in c.execute(
+                "SELECT digest FROM plan_sources WHERE job=? ORDER BY position", (plan["job"],))]
+            c.execute("UPDATE live_cache SET state='preparing' WHERE spec=?", (plan["spec"],))
+        try:
+            threading.Thread(target=prepare_adaptive, args=(plan["spec"], plan["profile"], sources), daemon=True).start()
+            handed_off = True
+        except RuntimeError:
+            with db(True) as c:
+                c.execute("UPDATE live_cache SET state='failed',reason='无法启动转码，请重试。' WHERE spec=?", (plan["spec"],))
+    finally:
+        if not handed_off:
+            upload_lock.release()
+
+
+def watch_preparation():
+    while True:
+        time.sleep(5)
+        try:
+            wake_preparer()
+        except sqlite3.Error:
+            app.logger.exception("Could not check the rendition queue")
+
+
+def prepare_adaptive(spec, profile, sources):
+    directory = ROOT / ("playlist-build-" + secrets.token_hex(16))
+    try:
+        directory.mkdir()
+        deadline = time.monotonic() + 7200
+        if len(sources) == 1 and profile == "standard" and live_copy_ready(sources[0]):
+            output = sources[0]
+        elif len(sources) == 1:
+            output = directory / "output.mp4"
+            normalise_clip(sources[0], output, deadline, profile, MEDIA_FORMATS)
+        else:
+            output = encode_playlist(sources, directory, deadline, profile, MEDIA_FORMATS)
+        if not live_copy_ready(output, profile):
+            raise ValueError("推流副本的画幅或关键帧间隔未通过校验。")
+        digest = media_digest(output)
+        with db(True) as c:
+            media = register(c, output, digest, LIVE_PROFILES[profile][-1] + " · 推流副本", playlist=True)
+            c.execute("UPDATE live_cache SET state='ready',media=?,reason='' WHERE spec=?", (media, spec))
+            c.execute("UPDATE outputs SET media=? WHERE id IN (SELECT output FROM output_plans WHERE spec=?)", (media, spec))
+            audit(c, LIVE_PROFILES[profile][-1] + "推流副本已就绪", "success")
+    except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as error:
+        message = str(error) if type(error) is ValueError else "无法生成推流副本，请检查素材和磁盘后重试。"
+        with db(True) as c:
+            c.execute("UPDATE live_cache SET state='failed',reason=? WHERE spec=?", (message, spec))
+            audit(c, message, "error")
+    finally:
+        shutil.rmtree(directory, ignore_errors=True)
+        upload_lock.release()
+    wake_preparer()
+
+
 def create_playlist(name, assets, targets, loop, recover, profile):
     if not upload_lock.acquire(False):
         return bad("VPS 正在上传或处理素材，请稍后再创建片单。", 409)
@@ -518,23 +767,27 @@ def normalise_clip(source, output, deadline, profile="standard", formats="mov"):
                      "-map_metadata", "-1", "-map_chapters", "-1"], output, deadline)
 
 
+def encode_playlist(files, directory, deadline, profile, formats="mov"):
+    names = []
+    for index, source in enumerate(files):
+        output = directory / f"clip-{index}.mp4"
+        normalise_clip(source, output, deadline, profile, formats)
+        names.append("file " + output.name)
+    manifest = directory / "order.ffconcat"
+    manifest.write_text("ffconcat version 1.0\n" + "\n".join(names) + "\n", encoding="ascii")
+    output = directory / "playlist.mp4"
+    # Align AAC priming across clips before writing a single RTMP-compatible timeline.
+    playlist_encode([FF,"-nostdin","-v","error","-xerror","-protocol_whitelist","file","-f","concat","-safe","1",
+                     "-i",str(manifest),"-map","0:v:0","-map","0:a:0","-c:v","copy",
+                     "-af","aresample=async=1:first_pts=0","-c:a","aac","-b:a","128k"], output, deadline)
+    return output
+
+
 def prepare_playlist(job, files, profile):
     directory = ROOT / ("playlist-build-" + secrets.token_hex(16))
     try:
         directory.mkdir()
-        deadline = time.monotonic() + 7200
-        names = []
-        for index, source in enumerate(files):
-            output = directory / f"clip-{index}.mp4"
-            normalise_clip(source, output, deadline, profile)
-            names.append("file " + output.name)
-        manifest = directory / "order.ffconcat"
-        manifest.write_text("ffconcat version 1.0\n" + "\n".join(names) + "\n",encoding="ascii")
-        output = directory / "playlist.mp4"
-        # Align AAC priming across clips before writing a single RTMP-compatible timeline.
-        playlist_encode([FF,"-nostdin","-v","error","-xerror","-protocol_whitelist","file","-f","concat","-safe","1",
-                         "-i",str(manifest),"-map","0:v:0","-map","0:a:0","-c:v","copy",
-                         "-af","aresample=async=1:first_pts=0","-c:a","aac","-b:a","128k"], output, deadline)
+        output = encode_playlist(files, directory, time.monotonic() + 7200, profile)
         digest = media_digest(output)
         with db(True) as c:
             rendition = register(c, output, digest, "片单推流文件", playlist=True)
@@ -569,7 +822,7 @@ def stream_copy_ready(file):
             and len(audio) <= 1 and all(track.startswith("aac") for track in audio))
 
 
-def live_copy_ready(file):
+def live_copy_ready(file, profile="standard"):
     if not stream_copy_ready(file):
         return False
     probe = [os.environ.get("FFPROBE_PATH", "ffprobe"), "-v", "error", "-protocol_whitelist", "file",
@@ -578,15 +831,16 @@ def live_copy_ready(file):
         stream, = json.loads(subprocess.check_output([*probe, "-show_entries",
             "stream=width,height,avg_frame_rate,r_frame_rate,bit_rate,start_time,duration,field_order,sample_aspect_ratio:stream_side_data=rotation",
             "-of", "json"], timeout=20))["streams"]
-        if (stream["width"] > 1280 or stream["height"] > 720 or stream["field_order"] != "progressive"
-                or stream["width"] * 9 != stream["height"] * 16 or stream.get("sample_aspect_ratio") != "1:1"
+        width, height, fps, interval, kbps, _ = LIVE_PROFILES[profile]
+        if (stream["width"] > width or stream["height"] > height or stream["field_order"] != "progressive"
+                or stream["width"] * height != stream["height"] * width or stream.get("sample_aspect_ratio") != "1:1"
                 or any(info.get("rotation", 0) for info in stream.get("side_data_list", []))
-                or int(stream["bit_rate"]) > 3500000
-                or any(not 0 < Fraction(stream[key]) <= 30 for key in ("avg_frame_rate", "r_frame_rate"))):
+                or int(stream["bit_rate"]) > kbps * 1000 + 500000
+                or not 0 < Fraction(stream["avg_frame_rate"]) <= fps + Fraction(1, 100)):
             return False
         start = Fraction(stream["start_time"])
         end = start + Fraction(stream["duration"])
-        max_gap = Fraction(2035, 1000)
+        max_gap = interval + Fraction(1, 10)
         with tempfile.TemporaryFile(mode="w+t", encoding="ascii") as packets:
             subprocess.run([*probe, "-show_packets", "-show_entries", "packet=pts_time,flags",
                             "-of", "compact=p=0"], stdout=packets, check=True, timeout=120)
@@ -621,13 +875,15 @@ def media_failure(upload_id, code, message, status=400, detail=None):
     return jsonify(ok=False, message=message, uploadFailure=code), status
 
 
-def save_media(file, digest, name, source_digest, upload_id, profile=None):
+def save_media(file, digest, name, source_digest, upload_id, profile=None, source_only=False):
     with db(True) as c:
         ident = register(c, file, digest, name)
         c.execute("UPDATE media_originals SET media=? WHERE digest=?", (ident, source_digest))
         if profile:
             c.execute("INSERT OR REPLACE INTO media_renditions(original,profile,media) VALUES(?,?,?)",
                       (source_digest, profile, ident))
+        if source_only:
+            c.execute("INSERT OR IGNORE INTO source_only_media VALUES(?)", (ident,))
         audit(c, f"素材已校验并入库 · 上传 {upload_id}", "success")
     return dict(ok=True, id=str(ident), name=name, digest=digest, sourceDigest=source_digest, originalSaved=True)
 
@@ -640,7 +896,7 @@ def media_digest(file):
     return checksum.hexdigest()
 
 
-def save_original(file, digest, size, name, upload_id, profile):
+def save_original(file, digest, size, name, upload_id, profile, source_only=False):
     saved = ROOT / digest
     with db(True) as c:
         os.replace(file, saved)
@@ -649,7 +905,8 @@ def save_original(file, digest, size, name, upload_id, profile):
         if profile is None:
             existing = c.execute("""SELECT media.id,media.digest,media.name FROM media_originals
                                     JOIN media ON media.id=media_originals.media
-                                    WHERE media_originals.digest=?""", (digest,)).fetchone()
+                                    WHERE media_originals.digest=? AND (? OR media.id NOT IN
+                                    (SELECT media FROM source_only_media))""", (digest, source_only)).fetchone()
         else:
             existing = c.execute("""SELECT media.id,media.digest,media.name FROM media_renditions
                                     JOIN media ON media.id=media_renditions.media
@@ -706,7 +963,8 @@ def media_import(ident):
 def media():
     supplied_id = request.headers.get("X-Upload-ID", "")
     upload_id = supplied_id if re.fullmatch(r"[a-f0-9]{32}", supplied_id) else secrets.token_hex(16)
-    profile = request.headers.get("X-Live-Profile", "standard") if request.path.endswith("/lossless") else None
+    source_only = request.path.endswith("/lossless") and request.headers.get("X-Source-Only") == "1"
+    profile = request.headers.get("X-Live-Profile", "standard") if request.path.endswith("/lossless") and not source_only else None
     if profile is not None and profile not in LIVE_PROFILES:
         return bad("请选择有效的直播规格。")
     size = request.content_length
@@ -739,10 +997,19 @@ def media():
         accepts_conversion = request.path == "/v1/media/lossless" or request.headers.get("X-Media-Import") == "1"
         if not accepts_conversion and not stream_copy_ready(file):
             return media_failure(upload_id, "MEDIA_CLIENT", "此桌面版本需要 H.264 视频与 AAC 音轨，请升级后再上传其他格式。")
-        original, existing = save_original(file, digest, size, name, upload_id, profile)
+        if source_only:
+            try:
+                subprocess.run([*ffmpeg_input(file, MEDIA_FORMATS), "-v", "error", "-xerror", "-map", "0:V:0",
+                                "-frames:v", "1", "-f", "null", "-"], check=True, timeout=20,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except subprocess.SubprocessError:
+                return media_failure(upload_id, "MEDIA_DECODE", "无法读取这份视频，请检查文件是否损坏。")
+        original, existing = save_original(file, digest, size, name, upload_id, profile, source_only)
         original_saved = True
         if existing:
             return jsonify(existing)
+        if source_only:
+            return jsonify(save_media(original, digest, name, digest, upload_id, source_only=True))
         can_copy = (live_copy_ready(original) if profile == "standard" else
                     profile is None and (not accepts_conversion or stream_copy_ready(original)))
         if can_copy:

@@ -15,7 +15,8 @@ closing = threading.Event()
 owner = secrets.token_hex(8)
 active = {}
 query = """SELECT o.*,j.loop,j.recover,t.destination,m.digest FROM outputs o
-           JOIN jobs j ON j.id=o.job JOIN targets t ON t.id=o.target JOIN media m ON m.id=j.media"""
+           JOIN jobs j ON j.id=o.job JOIN targets t ON t.id=o.target
+           JOIN media m ON m.id=COALESCE(o.media,j.media)"""
 
 
 def lock():
@@ -131,6 +132,9 @@ def failure(c, row, reason, permanent=False):
 def reconcile():
     # Docker owns the process namespace. A new container starts without old children.
     with db(True) as c:
+        if "media" not in {row[1] for row in c.execute("PRAGMA table_info(outputs)")}:
+            c.execute("ALTER TABLE outputs ADD COLUMN media INTEGER REFERENCES media(id)")
+        c.execute("CREATE TABLE IF NOT EXISTS worker_protocol (id INTEGER PRIMARY KEY, owner TEXT NOT NULL)")
         for row in c.execute(query + " WHERE o.wanted OR o.state='stopping'").fetchall():
             if not row["wanted"]:
                 transition(c, row, "stopped")
@@ -140,6 +144,7 @@ def reconcile():
                 failure(c, row, "执行服务重启")
         audit(c, "执行服务已启动并核对任务")
         c.execute("INSERT OR REPLACE INTO heartbeat VALUES(1,?,?)", (time.time(), owner))
+        c.execute("INSERT OR REPLACE INTO worker_protocol VALUES(1,?)", (owner,))
 
 
 def launch(row):

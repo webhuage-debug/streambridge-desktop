@@ -7,6 +7,7 @@ import platform
 import secrets
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
@@ -77,6 +78,7 @@ def probe_health(port):
         "online": result.get("online") is True,
         **({"mediaImport": True} if result.get("mediaImport") is True else {}),
         **({"losslessMedia": True} if result.get("losslessMedia") is True else {}),
+        **({"targetProfiles": True} if result.get("targetProfiles") is True else {}),
     }
 
 
@@ -130,6 +132,71 @@ def upgrade_controller(root, mark, desired, digest, api, port, running):
     backup.unlink(missing_ok=True)
 
 
+def runtime_status(root, query, args=()):
+    with sqlite3.connect((root / "data/state.db").as_uri() + "?mode=ro", uri=True, timeout=5) as connection:
+        return connection.execute(query, args).fetchone()
+
+
+def require_idle(root):
+    require(not runtime_status(root, """SELECT 1 FROM outputs WHERE wanted=1 OR
+                state IN ('starting','running','stopping') LIMIT 1"""),
+            "VPS 仍有推流或重试任务。执行服务升级已跳过，请在全部停止后重试。")
+
+
+def upgrade_worker(root, mark, desired, digest, name, containers):
+    require_idle(root)
+    api, worker = name + "-api", name + "-worker"
+    manifest, file, backup = (root / part for part in ("manifest", "worker.py", "worker.py.backup"))
+    changed = False
+    if containers.get(api):
+        run("docker", "stop", "-t", "30", api, timeout=45)
+    try:
+        # Freeze job submissions before the final idle check.
+        require_idle(root)
+        if not mark.get("pendingWorker"):
+            atomic_write(backup, file.read_bytes())
+            atomic_write(manifest, json.dumps({**mark, "pendingWorker": digest}).encode())
+        require(hashlib.sha256(backup.read_bytes()).hexdigest() == mark["hashes"]["worker.py"],
+                "原执行服务备份校验失败。")
+        try:
+            changed = True
+            if containers.get(worker):
+                run("docker", "stop", "-t", "15", worker)
+            atomic_write(file, desired, 0o644)
+            if worker in containers:
+                started = time.time()
+                run("docker", "start", worker)
+                for _ in range(25):
+                    try:
+                        if runtime_status(root, """SELECT 1 FROM worker_protocol p JOIN heartbeat h
+                                           ON h.owner=p.owner WHERE p.id=1 AND h.beat>=?""", (started,)):
+                            break
+                    except sqlite3.OperationalError:
+                        pass
+                    time.sleep(1)
+                else:
+                    raise ValueError("新版执行服务未报告心跳。")
+            updated = {**mark, "hashes": {**mark["hashes"], "worker.py": digest}}
+            updated.pop("pendingWorker", None)
+            atomic_write(manifest, json.dumps(updated).encode())
+        except Exception:
+            if changed and worker in containers:
+                run("docker", "stop", "-t", "15", worker, check=False)
+            atomic_write(file, backup.read_bytes(), 0o644)
+            mark.pop("pendingWorker", None)
+            atomic_write(manifest, json.dumps(mark).encode())
+            if containers.get(worker):
+                run("docker", "start", worker)
+            raise ValueError("执行服务升级未完成，已恢复原服务文件。") from None
+        backup.unlink(missing_ok=True)
+        if worker in containers:
+            containers[worker] = True
+        return updated
+    finally:
+        if containers.get(api):
+            run("docker", "start", api)
+
+
 def main(p):
     global stage
     port = int(p["port"])
@@ -161,6 +228,7 @@ def main(p):
     require(existing or (free>=2048 and memory>=640), "需要 2 GiB 可用磁盘与 640 MiB 可用内存。")
     instance = None
     needs_upgrade = False
+    worker_upgrade = False
     if existing:
         require(root.stat().st_uid==0 and root.stat().st_mode & 0o777 == 0o700 and (root/"manifest").is_file(),
                 "同名目录归属不明，保留原数据。")
@@ -172,11 +240,17 @@ def main(p):
             accepted = [mark["hashes"][file]]
             if file == "controller.py" and mark.get("pendingController"):
                 accepted.append(mark["pendingController"])
+            if file == "worker.py" and mark.get("pendingWorker"):
+                accepted.append(mark["pendingWorker"])
             require(hashlib.sha256((root/file).read_bytes()).hexdigest() in accepted, "服务文件校验失败。")
         desired_digest = p.get("controllerDigest")
         require(not mark.get("pendingController") or mark["pendingController"]==desired_digest,
                 "检测到未完成的升级，请用同一桌面版本重试。")
         needs_upgrade = bool(desired_digest and (mark.get("pendingController") or desired_digest != mark["hashes"]["controller.py"]))
+        worker_digest = p.get("workerDigest")
+        require(not mark.get("pendingWorker") or mark["pendingWorker"]==worker_digest,
+                "检测到未完成的执行服务升级，请用同一桌面版本重试。")
+        worker_upgrade = bool(worker_digest and (mark.get("pendingWorker") or worker_digest != mark["hashes"]["worker.py"]))
         require((root/"data/state.db").is_file() or not (root/"initialized").exists(), "数据库缺失，不会重新初始化。")
     else:
         with socket.socket() as test:
@@ -186,7 +260,7 @@ def main(p):
                 raise ValueError("端口已占用，请换一个端口或直接登录已有后台。")
     plan = dict(port=port,existing=existing,instance=instance,install=not bool(docker),version=VERSION,
                 system=distro+" "+suite,free=free,memory=memory,cpus=os.cpu_count(),path=str(root),image=IMAGE,
-                initialized=(root/"initialized").is_file(), upgrade=needs_upgrade)
+                initialized=(root/"initialized").is_file(), upgrade=needs_upgrade or worker_upgrade, workerUpgrade=worker_upgrade)
     if docker:
         stage = "读取 Docker 服务版本"
         engine = run("docker","version","--format","{{.Server.Version}}")
@@ -216,6 +290,12 @@ def main(p):
                     and config["Config"]["Image"]==IMAGE,"同名容器归属不符，已停止。")
             containers[tag] = config["State"]["Running"]
     stage = "创建独立服务目录"
+    if worker_upgrade:
+        stage = "升级执行服务"
+        desired = p["files"]["worker.py"].encode()
+        require(hashlib.sha256(desired).hexdigest()==worker_digest and p.get("upgrade") is True,
+                "请重新检查并确认执行服务升级。")
+        mark = upgrade_worker(root, mark, desired, worker_digest, name, containers)
     if needs_upgrade:
         stage = "升级管理服务"
         desired = p["files"]["controller.py"].encode()
@@ -272,7 +352,7 @@ def main(p):
     for _ in range(35):
         try:
             result = probe_health(port)
-            if result["compatible"] and result["online"]:
+            if result["compatible"] and result["online"] and (not worker_upgrade or result.get("targetProfiles")):
                 return dict(ready=True)
         except (OSError, ValueError):
             pass

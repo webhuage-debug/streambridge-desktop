@@ -17,14 +17,23 @@ root = Path(__file__).resolve().parents[1] / "src/server"
 port = 17301
 password = secrets.token_hex(20)
 files = {name:(root/name).read_text() for name in ("controller.py","store.py","worker.py")}
-legacy_files = {**files, "controller.py": files["controller.py"].replace(", mediaImport=True, losslessMedia=True", "")}
+repo = root.parents[1]
+legacy_worker = subprocess.check_output(["git", "-c", f"safe.directory={repo}", "show",
+                                         "v1.0.1:src/server/worker.py"], cwd=repo, text=True)
+legacy_files = {**files, "controller.py": files["controller.py"].replace(", mediaImport=True, losslessMedia=True", ""),
+                "worker.py": legacy_worker}
 controller_digest = hashlib.sha256(files["controller.py"].encode()).hexdigest()
+worker_digest = hashlib.sha256(files["worker.py"].encode()).hexdigest()
+
+
+def deploy_result(**params):
+    raw = subprocess.check_output(["python3","-I",str(root/"deploy.py")],
+                                  input=json.dumps(dict(port=port, **params)).encode())
+    return json.loads(raw)
 
 
 def deploy(**params):
-    raw = subprocess.check_output(["python3","-I",str(root/"deploy.py")],
-                                  input=json.dumps(dict(port=port, **params)).encode())
-    response = json.loads(raw)
+    response = deploy_result(**params)
     assert response["ok"],response
     return response["result"]
 
@@ -73,9 +82,23 @@ assert not deploy(action="check", controllerDigest=controller_digest)["upgrade"]
 assert deploy(action="diagnose")["losslessMedia"]
 login()
 assert first==wait("running")
+assert not request("snapshot")["workspace"]["adaptiveWorker"]
+assert deploy(action="check", controllerDigest=controller_digest, workerDigest=worker_digest)["workerUpgrade"]
+worker_args = dict(action="install", install=False, instance=plan["instance"], upgrade=True,
+                   controllerDigest=controller_digest, workerDigest=worker_digest, files=files)
+blocked = deploy_result(**worker_args)
+assert not blocked["ok"] and "仍有推流" in blocked["message"], blocked
+assert first==wait("running")
 request("control",id="1",revision="1",command="stop")
 wait("stopped")
+assert deploy(**worker_args)["ready"]
+assert deploy(action="diagnose")["targetProfiles"]
+login()
+assert request("snapshot")["workspace"]["adaptiveWorker"]
+wait("stopped")
+assert not deploy(action="check", controllerDigest=controller_digest, workerDigest=worker_digest)["upgrade"]
 print("PASS management upgrade keeps the account, media and both active output run IDs",flush=True)
+print("PASS worker upgrade refuses active streams, upgrades when idle and retains manually stopped outputs",flush=True)
 
 
 def sample(codec, format):

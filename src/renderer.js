@@ -101,18 +101,19 @@ function render() {
   $('gate-action').textContent = connected ? '去登录' : '去连接';
   $('server-state').textContent = ready ? (managed() ? '新版服务 · ' : '原版后台 · ') + connectionForm.elements.host.value : connected ? 'SSH 已连接，等待后台登录。' : '尚未连接 VPS。';
   $('pick-video').disabled = uploading || busy || !canUpload;
-  $('live-profile-field').hidden = workspace?.liveProfiles !== true;
-  $('live-profile').disabled = uploading || busy || !canUpload;
   $('upload-video').disabled = uploading || busy || !canUpload || !selected;
   $('upload-video').textContent = uploading ? '上传处理中…' : '开始上传';
   $('selected-file').textContent = selected ? selected.name + ' · ' + (selected.size / 1048576).toFixed(2) + ' MB' : '选择本机视频文件';
   $('task-fields').disabled = !workspace || !usable;
   const selectingClips = Boolean(workspace?.mediaManagement);
   $('add-clip').hidden = $('sequence').hidden = !selectingClips;
-  $('playlist-profile-field').hidden = workspace?.liveProfiles !== true || selectedClips.length < 2;
   $('add-clip').disabled = !canUpload || busy || !$('asset').value;
   $('asset').required = !selectingClips || !selectedClips.length;
-  $('create-task').disabled = busy || !usable || !uploads.length || !workspace?.targets.length;
+  const needsServerUpdate = workspace?.managed && !workspace.adaptiveWorker;
+  $('create-task').disabled = busy || !usable || !uploads.length || !workspace?.targets.length || Boolean(needsServerUpdate);
+  $('task-create-hint').textContent = needsServerUpdate ? '请在推流空闲时升级 VPS 服务。' : workspace?.adaptiveTasks ?
+    'VPS 按目标准备推流副本，全部就绪后可手动启动。' : '创建后需手动启动推流。';
+  $('platform-field').hidden = !workspace?.adaptiveTasks;
   $('target-fields').disabled = !workspace?.admin;
   $('create-target').disabled = busy || !workspace?.admin;
   $('permission').textContent = workspace && !workspace.admin ? '当前账号仅可查看目标，请用管理员账号添加。' : '由后台管理员添加，流密钥保存在 VPS 上。';
@@ -535,25 +536,35 @@ function updateLists() {
   });
   list('originals', workspace?.originals, '暂无已校验原片', item => {
     const asset = workspace.assets.find(asset => asset.id === item.assetId);
-    const state = !asset ? '推流素材未就绪' : asset.digest === item.digest ? '可直接推流' : '推流副本已就绪';
+    const state = !asset ? '素材库未登记' : workspace.adaptiveTasks ? '可创建平台适配任务' :
+      asset.digest === item.digest ? '可直接推流' : '推流副本已就绪';
     return [element('strong', item.name), element('span', state, 'badge'),
       element('span', (item.size/1048576).toFixed(2) + ' MiB · SHA-256 ' + item.digest, 'muted'),
       ...(mediaManagement() ? [mediaDeleteButton(item, 'original')] : [])];
   });
   list('targets', workspace?.targets, workspace ? '暂无推流目标' : hint, target => [
     element('span','#' + target.id,'badge'),element('strong', target.name),
+    ...(target.profile && !target.internal ? [element('span', target.profile, 'muted')] : []),
     ...(workspace.managed ? [targetButton(target)] : [])
   ]);
   list('tasks', workspace?.tasks, workspace ? '暂无视频推流任务' : hint, task => {
     const command = (workspace.managed ? task.active : task.status === '推流中') ? 'stop' : 'start';
     const button = element('button', command === 'start' ? '启动推流' : '停止推流');
     button.dataset.control = command;
-    if (task.playlist && task.playlist.state !== 'ready') button.dataset.blocked = 'true';
+    if (command === 'start' && (task.canStart === false || (task.playlist && task.playlist.state !== 'ready'))) {
+      button.dataset.blocked = 'true';
+    }
     button.onclick = () => confirmTaskAction(task, command, button.textContent,
       '目标「' + task.target + '」。' + (command === 'start' ? '确认后将向以上目标发送视频。' +
         (task.recover ? '异常或服务重启后将自动从头重播。' : '') : '确认后将停止所有输出并取消重试。'));
     if (workspace.managed) {
       const actions = [button];
+      if (task.outputs.some(output => output.preparation?.state === 'failed')) {
+        const retry = element('button', '重试准备');
+        retry.dataset.control = 'prepare';
+        retry.onclick = () => run(() => operate(api.control({ id:task.id, command:'prepare', revision:task.revision })));
+        actions.push(retry);
+      }
       if (task.canDelete) {
         const remove = element('button', '删除任务', 'danger');
         remove.dataset.control = 'delete';
@@ -562,7 +573,8 @@ function updateLists() {
       }
       const playlist = task.playlist ? [element('p', task.playlist.state === 'preparing' ? 'VPS 正在准备片单' :
         task.playlist.state === 'failed' ? task.playlist.message : '片单已就绪', 'playlist-details muted'),
-        element('p', task.playlist.names.map((name,index) => `${index+1}. ${name}`).join(' → '), 'playlist-details muted')] : [];
+        element('p', task.playlist.names.map((name,index) => `${index+1}. ${name}`).join(' → '), 'playlist-details muted')] :
+        task.playlistNames?.length ? [element('p', task.playlistNames.join(' → '), 'playlist-details muted')] : [];
       return [element('strong','#'+task.id+'  '+task.name),element('span', task.loop ? (task.recover ? '循环 · 自动恢复' : '循环 · 手动恢复') : '播放一次','badge'),...actions,...playlist,outputList(task.outputs)];
     }
     return [element('strong', '#' + task.id + '  ' + task.name), element('span', task.target), element('span',task.status,'badge'),button];
@@ -705,7 +717,7 @@ $('upload-video').onclick = async () => {
   $('progress').setAttribute('aria-label', '上传进度');
   $('progress').value = 0;
   try {
-    const item = await result(api.upload($('live-profile-field').hidden ? 'standard' : $('live-profile').value));
+    const item = await result(api.upload());
     if (generation !== connectionGeneration || mode !== 'dashboard') return;
     if (item.kind === 'login-required') return expired();
     if (item.kind === 'disconnected') return disconnected();
@@ -743,13 +755,12 @@ for (const type of ['target', 'task']) {
         if (mediaManagement() && selectedClips.length) {
           if (input.asset) throw new Error('请将当前选中的素材添加到播放顺序，或清空当前选择。');
           input.assets = [...selectedClips];
-          if (!$('playlist-profile-field').hidden) input.liveProfile = $('playlist-profile').value;
         }
       }
       if (type === 'target') form.elements.key.value = '';
       await operate(type === 'target' ? api.addTarget(input) : api.addTask(input), () => {
         if (type === 'target') editTarget();
-        else { form.reset(); $('playlist-profile').value = 'standard'; selectedClips = []; renderClipOrder(); }
+        else { form.reset(); selectedClips = []; renderClipOrder(); }
       });
     });
   };
@@ -1014,7 +1025,7 @@ function updateChoices(workspace) {
     box.name = 'targets';
     box.value = item.id;
     box.checked = chosen.has(item.id);
-    label.append(box, item.name);
+    label.append(box, item.profile && !item.internal ? item.name + ' · ' + item.profile : item.name);
     $('choices').append(label);
   }
   if (!workspace.targets.length) $('choices').textContent = '请先添加目标或在仪表盘准备双路试播。';
@@ -1040,6 +1051,11 @@ function outputList(outputs) {
     row.dataset.state = state;
     row.append(element('strong',out.name),element('span',names[state] || '未知','badge'),
       element('span',evidence,'muted'),element('small',progress));
+    if (out.preparation) {
+      const {label, state: preparation, reason} = out.preparation;
+      const stages = { queued:'等待 VPS 空闲', preparing:'正在生成', ready:'已就绪', failed:'准备失败' };
+      row.append(element('small', label + ' · ' + stages[preparation] + (reason ? ' · ' + reason : '')));
+    }
     wrap.append(row);
   }
   return wrap;
@@ -1073,6 +1089,7 @@ function editTarget(target) {
   $('cancel-edit').hidden = !target;
   if (target) {
     form.elements.name.value = target.name;
+    form.elements.platform.value = target.platformOverride || '';
     form.elements.url.focus();
   }
 }

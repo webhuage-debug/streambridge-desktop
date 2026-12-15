@@ -14,7 +14,10 @@ async function deployment(backend, input) {
   const diagnostic = input.action === 'diagnose';
   if (backend.authorized && !diagnostic) throw new Error('请重新连接 SSH 后再部署。');
   const payload = { action: diagnostic ? 'diagnose' : 'check', port: backend.port };
-  if (!diagnostic) payload.controllerDigest = createHash('sha256').update(bundle('controller.py')).digest('hex');
+  if (!diagnostic) {
+    payload.controllerDigest = createHash('sha256').update(bundle('controller.py')).digest('hex');
+    payload.workerDigest = createHash('sha256').update(bundle('worker.py')).digest('hex');
+  }
   if (input?.action === 'install') {
     const plan = backend.plan;
     if (!plan || input.confirm !== true || (plan.install && !input.allowDocker)) throw new Error('请先检查并确认部署计划。');
@@ -91,7 +94,7 @@ async function media(file, progress) {
     if (sent !== file.size) throw Object.assign(new Error('文件大小发生变化。'), { code: 'UPLOAD_CHANGED' });
   }
   return { stream:Readable.from(chunks()), length:file.size, digest, filename:encodeURIComponent(file.name),
-    mediaImport:file.mediaImport, uploadId:file.uploadId, liveProfile:file.liveProfile };
+    mediaImport:file.mediaImport, uploadId:file.uploadId, sourceOnly:file.sourceOnly };
 }
 
 function decode(response, sourceDigest) {
@@ -116,17 +119,18 @@ async function managedAction(backend, action, input, progress) {
     route = 'media/lossless';
     body = await media(input, progress);
   } else if (action === 'add-task') {
+    if (!backend.workspace?.adaptiveWorker) throw new Error('请在推流空闲时升级 VPS 服务，再创建直播任务。');
     route = 'job';
-    body = new URLSearchParams({name:input.name,loop:input.loop,recover:input.recover || 'off'});
+    body = new URLSearchParams({name:input.name,loop:input.loop,recover:input.recover || 'off',adaptive:'on'});
     for (const id of input.assets || [input.asset]) body.append('asset', id);
     for (const id of input.targets || []) body.append('target', id);
-    if (input.liveProfile) body.append('liveProfile', input.liveProfile);
   } else if (action === 'delete-media') {
     route = 'media/delete';
     body = {kind:input.kind, digest:input.digest};
   } else if (action === 'add-target') {
     route = 'target';
     body = {name:input.name, url:input.url, key:input.key, id:input.id || ''};
+    if (backend.workspace?.adaptiveTasks) body.platform = input.platform || '';
   } else if (action === 'control') {
     route = 'control';
     body = {id:input.id, command:input.command, revision:input.revision};
@@ -184,7 +188,6 @@ async function managedSnapshot(backend, filter = {}) {
   if (backend.instance !== data.instance) throw new Error('后台实例已变化，请重新连接。');
   const {workspace, events, more, resources, twoFactor, losslessMedia} = data;
   backend.losslessMedia = losslessMedia === true;
-  backend.liveProfiles = workspace?.liveProfiles === true;
   backend.workspace = workspace;
   return {kind:'snapshot', workspace, resources, events, more, twoFactor, losslessMedia:backend.losslessMedia, syncedAt:new Date().toISOString()};
 }
