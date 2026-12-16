@@ -26,6 +26,14 @@
     <p id="message" role="alert" hidden></p>
     <div class="panel syncbar" id="gate" hidden><p id="gate-text"></p><button class="primary" data-go="home" id="gate-action">去连接</button></div>
     <div data-view="home">
+    <section id="vps-panel" class="panel" hidden>
+      <div class="syncbar"><h2>VPS 连接</h2><span id="vps-current" class="muted"></span></div>
+      <div class="actions">
+        <select id="vps-select" aria-label="已保存的 VPS" hidden></select>
+        <button type="button" id="vps-switch" hidden>切换 VPS</button>
+        <button type="button" id="vps-new" hidden>连接其他 VPS</button>
+      </div>
+    </section>
     <section id="connection-panel" class="panel">
       <div class="syncbar"><h2>VPS 部署与连接</h2><span class="muted">Linux · x86-64</span></div>
       <div class="modes">
@@ -82,7 +90,8 @@
         <details id="managed-code"><summary>已绑定验证器？填写二步验证码</summary>
           <label>二步验证码<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" disabled></label>
         </details>
-        <label class="check" id="remember-label"><input name="remember" type="checkbox">记住此设备上的登录，下次打开时自动重连</label>
+        <label class="check" id="remember-label"><input name="remember" type="checkbox">保存这台 VPS 的登录，下次打开时自动重连</label>
+        <label id="vps-name-field" hidden>VPS 名称<input name="vpsName" maxlength="60" placeholder="例如 公司 VPS、海外 VPS" disabled></label>
         <div class="actions"><button type="submit" class="primary">登录后台</button><button type="button" id="check-health">检测连接</button><button type="button" id="back-to-login" hidden>返回账号登录</button><button type="button" data-disconnect>断开 SSH</button></div>
       </form>
     </section>
@@ -203,9 +212,8 @@
       </section>
       <section class="panel"><h2>服务器连接</h2><p id="server-state"></p><div class="actions"><button data-go="home">返回仪表盘</button><button data-disconnect>断开 SSH</button></div></section>
       <section class="panel">
-        <h2>记住登录</h2>
-        <p id="saved-login-status" role="status">在新版后台登录时可勾选记住登录。</p>
-        <div class="actions"><button type="button" id="forget-login">忘记已保存的登录</button></div>
+        <h2>已保存的 VPS</h2>
+        <div id="saved-vps-list"></div>
       </section>
       <section class="panel" aria-labelledby="update-title">
         <div class="syncbar"><h2 id="update-title">关于与更新</h2><span id="update-version" class="badge" hidden></span></div>

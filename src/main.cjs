@@ -11,7 +11,7 @@ const { extensions } = require('./workspace.cjs');
 const { deployment } = require('./managed.cjs');
 const { checkLatest, downloadUpdate } = require('./updates.cjs');
 const { installerHash } = require('./update-delta.cjs');
-const { SavedLogin } = require('./saved-login.cjs');
+const { SavedLogin, profileId } = require('./saved-login.cjs');
 const { ClientLog, reason, uploadDetail } = require('./client-log.cjs');
 const { installCloseActions } = require('./window-close.cjs');
 const { productName } = require('../package.json');
@@ -24,6 +24,7 @@ let window;
 let connection;
 let keyPath = null;
 let panelBusy = false;
+let switchingVps = false;
 let installingVps = false;
 let closePreference = 'ask';
 let closeChoice;
@@ -108,8 +109,8 @@ async function sshCredential(profile) {
   return { password };
 }
 
-async function withBackend(fn) {
-  if (panelBusy) throw new Error('正在读取后台，请稍候。');
+async function withBackend(fn, restoring = false) {
+  if (panelBusy || connection.busy || (switchingVps && !restoring)) throw new Error('正在处理 VPS 连接，请稍候。');
   const backend = connection.backend;
   if (!backend) throw new Error('请先连接 VPS。');
   panelBusy = true;
@@ -136,39 +137,63 @@ function registerHandlers() {
   const prefs = path.join(app.getPath('userData'), 'preferences.json');
   const savedLogin = new SavedLogin(path.join(app.getPath('userData'), 'saved-login.bin'), safeStorage);
   let sshProfile;
-  handler('forget-login', () => savedLogin.clear());
-  handler('restore-login', async () => {
+  handler('saved-vps', () => savedLogin.list());
+  handler('forget-login', async id => {
+    if (typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id)) throw new Error('请选择已保存的 VPS。');
+    await savedLogin.clear(id);
+  });
+
+  async function restoreVps(id) {
     let profile;
-    try { profile = await savedLogin.load(); }
+    try { profile = await savedLogin.load(id); }
     catch { return { kind: 'unavailable', message: '暂时无法读取本机保存的登录记录，请手动连接。' }; }
-    if (!profile) return { kind: 'none' };
+    if (!profile) return id ? { kind: 'unavailable', message: '这台 VPS 的登录记录已移除。' } : { kind: 'none' };
     const { host, port, panelPort, username } = profile.settings;
     const settings = { host, port, panelPort, username, auth: profile.ssh.auth };
+    const vpsId = profileId(settings);
+    const details = { settings, vpsId };
     try {
       const credential = await sshCredential(profile.ssh);
-      const response = await connection.connect(settings, credential, profile.fingerprint);
+      const response = await connection.connect(settings, credential, profile.fingerprint, Boolean(id));
       if (response.kind !== 'connected') {
-        return { kind: 'unavailable', settings, message: '已保存的主机指纹无法核对。请核实服务器身份后手动连接。' };
+        return { kind: 'unavailable', ...details, message: '已保存的主机指纹无法核对。请核实服务器身份后手动连接。' };
       }
     } catch (error) {
       clientLog.add('warning', 'SSH 自动重连失败', reason(error));
-      return { kind: 'unavailable', settings, message: '自动重连未完成。' + error.message };
+      return { kind: 'unavailable', ...details, message: '连接未完成。' + error.message };
     }
     sshProfile = profile.ssh;
+    keyPath = null;
+    const backend = connection.backend;
     let snapshot;
     let message;
     try {
-      snapshot = await withBackend(backend => backend.restoreSession(profile.session));
-      if (snapshot.kind === 'disconnected') return { kind: 'unavailable', settings, message: '自动重连期间 SSH 连接已关闭。' };
+      snapshot = await withBackend(current => current.restoreSession(profile.session), true);
       if (snapshot.kind === 'login-required') {
         message = '已恢复 SSH 连接。请重新登录后台。';
-        if (profile.session) await savedLogin.save({ ...profile, session: null }).catch(() => {});
+        profile.session = null;
       }
     } catch {
-      if (!connection.backend) return { kind: 'unavailable', settings, message: '自动重连期间 SSH 连接已关闭。' };
       message = '已恢复 SSH 连接。后台会话未能恢复，请检测连接或重新登录。';
     }
-    return { kind: 'connected', settings, snapshot, message };
+    if (!backend || connection.backend !== backend) {
+      return { kind: 'unavailable', ...details, switched: true, message: '重新连接期间 SSH 连接已关闭。' };
+    }
+    await savedLogin.save(profile).catch(() => {});
+    if (connection.backend !== backend) {
+      return { kind: 'unavailable', ...details, switched: true, message: '重新连接期间 SSH 连接已关闭。' };
+    }
+    return { kind: 'connected', ...details, snapshot, message };
+  }
+
+  handler('restore-login', async id => {
+    if (id !== undefined && (typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id))) throw new Error('请选择已保存的 VPS。');
+    if (panelBusy || installingVps || connection.backend?.uploading || connection.busy || switchingVps) {
+      throw new Error('请等当前操作结束后再切换 VPS。');
+    }
+    switchingVps = true;
+    try { return await restoreVps(id); }
+    finally { switchingVps = false; }
   });
   const preferences = value => ({
     theme: ['light', 'dark'].includes(value?.theme) ? value.theme : 'system',
@@ -275,6 +300,7 @@ function registerHandlers() {
   }));
   handler('upload', async () => {
     if (startingInstaller) throw new Error('正在启动更新，请勿开始新的上传。');
+    if (switchingVps) throw new Error('正在切换 VPS，请稍候。');
     const backend = connection.backend;
     if (!backend?.selected || !backend.authorized) throw new Error('登录后台并选择视频后再上传。');
     if (!backend.losslessMedia) throw new Error('请先升级到支持原片校验和保留的 VPS 管理服务。');
@@ -338,6 +364,7 @@ function registerHandlers() {
     return path.basename(keyPath);
   });
   handler('connect', async input => {
+    if (switchingVps) throw new Error('正在切换 VPS，请稍候。');
     let profile;
     if (input?.auth === 'key') {
       if (!keyPath) throw new Error('请先从本机选择 SSH 私钥。');
@@ -348,9 +375,12 @@ function registerHandlers() {
     const response = await connection.connect(input, await sshCredential(profile));
     if (response.kind === 'changed') clientLog.add('warning', 'SSH 主机指纹与已保存记录不一致');
     sshProfile = ['connected', 'untrusted'].includes(response.kind) ? profile : null;
-    return response;
+    return response.kind === 'connected' ? { ...response, vpsId: profileId(connection.backend.settings) } : response;
   });
-  handler('trust', id => connection.trust(id));
+  handler('trust', async id => {
+    const response = await connection.trust(id);
+    return response.kind === 'connected' ? { ...response, vpsId: profileId(connection.backend.settings) } : response;
+  });
   handler('cancel-trust', () => {
     sshProfile = null;
     connection.clearChallenge();
@@ -366,16 +396,18 @@ function registerHandlers() {
     const password = secret(input?.password);
     if (!username || !password) throw new Error('请输入后台用户名和密码。');
     const response = await backend.login(input.managed ? { username, password, managed:true, code:secret(input.code,6) } : { username, password });
-    if (response.kind !== 'logged-in' || !input.managed || !sshProfile) return response;
+    if (response.kind !== 'logged-in' || !input.managed || !sshProfile || backend !== connection.backend) return response;
+    const id = profileId(backend.settings);
     try {
       if (input.remember === 'on') {
+        const name = secret(input.vpsName, 60).trim();
         await savedLogin.save({
-          settings: backend.settings, fingerprint: backend.fingerprint, ssh: sshProfile,
+          settings: backend.settings, name: name || backend.settings.host, fingerprint: backend.fingerprint, ssh: sshProfile,
           session: { token: backend.token, instance: backend.instance }
         });
         return { ...response, remembered: true };
       }
-      await savedLogin.clear();
+      await savedLogin.clear(id);
       return { ...response, remembered: false };
     } catch {
       return { ...response, notice: input.remember === 'on' ?
@@ -384,8 +416,10 @@ function registerHandlers() {
   }));
   handler('snapshot', filter => withBackend(backend => backend.snapshot(filter)));
   handler('disconnect', () => {
+    if (switchingVps) throw new Error('正在切换 VPS，请稍候。');
     logUpload(connection.backend, 'warning', '已断开连接，素材未确认入库', { code: 'MANUAL' });
     sshProfile = null;
+    keyPath = null;
     return connection.disconnect();
   });
 }

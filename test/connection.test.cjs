@@ -55,6 +55,50 @@ function localSsh(panelPort, onPassword, authorizedKey) {
   };
 }
 
+test('switches between trusted VPS connections and keeps the current connection when a switch fails', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'streamgo-switch-vps-'));
+  const settingsFor = (port, panelPort) => ({ host: '127.0.0.1', port, panelPort, username: 'fixture' });
+  const requests = [];
+  const panels = ['first', 'second'].map(name => http.createServer((request, response) => {
+    requests.push([name, request.method, request.url]);
+    response.end(name);
+  }));
+  const servers = [];
+  const disconnected = [];
+  const connection = new Connection(path.join(dir, 'trusted.json'), (...args) => disconnected.push(args));
+  t.after(async () => {
+    connection.disconnect();
+    await Promise.all(servers.map(server => server.shutdown()));
+    await Promise.all(panels.map(panel => close(panel)));
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  const credential = { password: 'fixture-ssh' };
+  const hosts = [];
+  for (const panel of panels) {
+    const panelPort = await listen(panel);
+    const ssh = localSsh(panelPort, () => {});
+    servers.push(ssh);
+    const settings = settingsFor(await listen(ssh.server), panelPort);
+    const challenge = await connection.connect(settings, credential);
+    assert.equal((await connection.trust(challenge.challenge)).kind, 'connected');
+    hosts.push({ settings, fingerprint: challenge.fingerprint });
+    connection.disconnect();
+  }
+  const [first, second] = hosts;
+  await connection.connect(first.settings, credential, first.fingerprint);
+  const original = connection.backend;
+  await assert.rejects(connection.connect(second.settings, {password: 'wrong'}, second.fingerprint, true), /SSH 登录失败/);
+  assert.equal(connection.backend, original);
+  assert.equal((await connection.connect(second.settings, credential, first.fingerprint, true)).kind, 'changed');
+  assert.equal(connection.backend, original);
+  assert.equal((await connection.connect(second.settings, credential, second.fingerprint, true)).kind, 'connected');
+  assert.equal((await connection.backend.request('/probe')).text, 'second');
+  assert.equal((await connection.connect(first.settings, credential, first.fingerprint, true)).kind, 'connected');
+  assert.equal((await connection.backend.request('/probe')).text, 'first');
+  assert.deepEqual(requests, [['second', 'GET', '/probe'], ['first', 'GET', '/probe']]);
+  assert.deepEqual(disconnected, []);
+});
+
 test('SSH opens the panel only after trust, synchronizes authenticated data, and rejects a changed key', { timeout: 20000 }, async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'streambridge-fixture-'));
   const trusted = path.join(directory, 'trusted.json');

@@ -16,8 +16,9 @@ contextBridge.exposeInMainWorld('streamBridge', {
   onUpdateProgress(callback) {
     ipcRenderer.on('streambridge:update-progress', (_event, progress) => callback(progress));
   },
-  restoreLogin: () => ipcRenderer.invoke('streambridge:restore-login'),
-  forgetLogin: () => ipcRenderer.invoke('streambridge:forget-login'),
+  savedVps: () => ipcRenderer.invoke('streambridge:saved-vps'),
+  restoreLogin: id => ipcRenderer.invoke('streambridge:restore-login', id),
+  forgetLogin: id => ipcRenderer.invoke('streambridge:forget-login', id),
   pickVideo: () => ipcRenderer.invoke('streambridge:pick-video'),
   upload: () => ipcRenderer.invoke('streambridge:upload'),
   addTask: input => ipcRenderer.invoke('streambridge:add-task', input),

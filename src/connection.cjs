@@ -128,8 +128,10 @@ class Connection {
     return { kind: 'connected' };
   }
 
-  async connect(input, credential, savedFingerprint) {
-    if (this.busy || this.backend) throw new Error('请结束当前连接后再连接其他服务器。');
+  async connect(input, credential, savedFingerprint, replace = false) {
+    if (this.busy || (this.backend && !(replace && savedFingerprint))) {
+      throw new Error('请结束当前连接后再连接其他服务器。');
+    }
     this.clearChallenge();
     const settings = parseSettings(input);
     this.busy = true;
@@ -139,7 +141,12 @@ class Connection {
         return { kind: 'changed', expected: savedFingerprint, fingerprint: known?.fingerprint };
       }
       const result = await dial(settings, credential, known?.fingerprint);
-      if (result.kind === 'ready') return this.activate(result.client, settings, known.fingerprint);
+      if (result.kind === 'ready') {
+        const previous = this.backend;
+        const response = this.activate(result.client, settings, known.fingerprint);
+        previous?.client.destroy();
+        return response;
+      }
       if (result.kind === 'changed') {
         return { ...result, expected: known.fingerprint };
       }

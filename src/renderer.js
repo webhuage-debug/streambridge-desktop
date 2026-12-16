@@ -9,6 +9,8 @@ let mode = 'connect';
 let busy = false;
 let totp = false;
 let connected = false;
+let savedVps = [];
+let activeVps = '';
 let lastSnapshot = null;
 let connectionGeneration = 0;
 let page = 'home';
@@ -78,7 +80,10 @@ function render() {
   $('plan').hidden = mode !== 'plan';
   $('managed-code').hidden = !managed();
   $('remember-label').hidden = !managed();
-  $('forget-login').disabled = busy;
+  const savingVps = managed() && loginForm.elements.remember.checked;
+  $('vps-name-field').hidden = !savingVps;
+  loginForm.elements.vpsName.disabled = !savingVps;
+  renderVps();
   $('check-health').hidden = !managed();
   $('check-health').disabled = busy || mode !== 'login';
   $('account').hidden = !workspace?.managed;
@@ -99,7 +104,7 @@ function render() {
   $('gate').hidden = ['home','settings','logs'].includes(page) || ready;
   $('gate-text').textContent = connected ? '登录 StreamGo 后台后即可同步数据。' : '先在仪表盘连接已部署的 VPS，再登录后台。';
   $('gate-action').textContent = connected ? '去登录' : '去连接';
-  $('server-state').textContent = ready ? (managed() ? '新版服务 · ' : '原版后台 · ') + connectionForm.elements.host.value : connected ? 'SSH 已连接，等待后台登录。' : '尚未连接 VPS。';
+  $('server-state').textContent = connected ? vpsName() + (ready ? '' : ' · 等待后台登录') : '尚未连接 VPS。';
   $('pick-video').disabled = uploading || busy || !canUpload;
   $('upload-video').disabled = uploading || busy || !canUpload || !selected;
   $('upload-video').textContent = uploading ? '上传处理中…' : '开始上传';
@@ -126,7 +131,8 @@ function render() {
   $('dashboard').hidden = mode !== 'dashboard' && !(mode === 'connect' && lastSnapshot);
   const warning = workspace?.managed && (!workspace.online || workspace.tasks.some(t => t.outputs.some(o =>
     ['error','retry','offline','stalled','hold'].includes(o.state))));
-  $('connection').textContent = warning ? '运行异常 · 查看仪表盘' : ready ? '后台已登录' : connected ? 'SSH 已连接' : '未连接';
+  const connectionStatus = warning ? '运行异常' : ready ? '后台已登录' : 'SSH 已连接';
+  $('connection').textContent = connected ? vpsName() + ' · ' + connectionStatus : '未连接';
   $('connection').classList.toggle('warning', Boolean(warning));
   $('refresh').disabled = busy || !ready;
   document.querySelectorAll('[data-disconnect]').forEach(button => {
@@ -193,6 +199,7 @@ async function changeConnection(response) {
   lastSnapshot = null;
   connectionGeneration++;
   connected = true;
+  activeVps = response.vpsId || '';
   totp = false;
   if (service === 'new') await inspect();
   else loginScreen();
@@ -259,13 +266,16 @@ async function refresh() {
   showSnapshot(data);
 }
 
-function disconnected() {
+function disconnected(keepSnapshot = true) {
   connected = false;
+  activeVps = '';
   connectionGeneration++;
   challenge = null;
   totp = false;
   mode = 'connect';
+  if (!keepSnapshot) lastSnapshot = null;
   clearSession();
+  $('key-name').textContent = '未选择';
   if (lastSnapshot) showSnapshot(lastSnapshot);
   render();
 }
@@ -306,6 +316,7 @@ $('managed-code').ontoggle = () => {
   field.disabled = !managed() || !$('managed-code').open;
   if (field.disabled) field.value = '';
 };
+loginForm.elements.remember.onchange = render;
 $('check-health').onclick = () => run(async () => {
   activity('正在通过 SSH 检测管理服务，未提交后台密码…');
   const status = await result(api.health());
@@ -331,10 +342,7 @@ loginForm.addEventListener('submit', event => {
     if (!totp) {
       mode = 'dashboard';
       await refresh();
-      if (response.remembered !== undefined) {
-        $('saved-login-status').textContent = response.remembered ?
-          '此设备已保存登录，下次打开时自动重连。' : '此设备未保存登录。';
-      }
+      if (response.remembered !== undefined) await refreshSavedVps();
       if (response.notice) message(response.notice);
     }
   });
@@ -399,27 +407,68 @@ function expired() {
   totp = false;
   lastSnapshot = null;
   clearSession();
-  if (managed()) loginForm.elements.username.value = 'sbadmin';
+  loginScreen();
   message('后台登录已失效，请返回仪表盘重新登录。');
 }
 
-async function restoreLogin() {
-  activity('正在检查此设备保存的登录…');
-  const restored = await result(api.restoreLogin());
+function vpsName() {
+  return savedVps.find(vps => vps.id === activeVps)?.name || connectionForm.elements.host.value;
+}
+
+function renderVps() {
+  const picker = $('vps-select');
+  if (!unchanged('vps-picker', [savedVps, activeVps])) {
+    const recent = picker.value;
+    picker.replaceChildren(new Option('选择已保存的 VPS', ''), ...savedVps.map(vps => {
+      const host = vps.host.includes(':') ? '[' + vps.host + ']' : vps.host;
+      const address = host + ':' + vps.panelPort;
+      return new Option(vps.name === vps.host ? address : vps.name + ' · ' + address, vps.id);
+    }));
+    picker.value = savedVps.some(vps => vps.id === activeVps) ? activeVps :
+      savedVps.some(vps => vps.id === recent) ? recent : '';
+  }
+  $('vps-panel').hidden = !savedVps.length && !connected;
+  picker.hidden = $('vps-switch').hidden = !savedVps.length;
+  $('vps-new').hidden = !connected;
+  $('vps-current').textContent = connected ? '当前：' + vpsName() : '当前未连接';
+  picker.disabled = busy || uploading;
+  $('vps-switch').textContent = connected ? '切换 VPS' : '连接 VPS';
+  $('vps-switch').disabled = picker.disabled || !picker.value || picker.value === activeVps;
+  $('vps-new').disabled = busy || uploading;
+  list('saved-vps-list', savedVps, '在新版后台登录时，可保存这台 VPS。', vps => {
+    const remove = element('button', '移除登录');
+    remove.onclick = () => confirmAction('移除此 VPS 的登录？', '将移除「' + vps.name + '」在本机的登录记录。', '移除登录', true, async () => {
+      await result(api.forgetLogin(vps.id));
+      if (vps.id === activeVps) loginForm.elements.remember.checked = false;
+      await refreshSavedVps();
+    });
+    return [element('strong', vps.name), element('span', vps.host + ' · 管理端口 ' + vps.panelPort, 'muted'), remove];
+  });
+  for (const button of $('saved-vps-list').querySelectorAll('button')) button.disabled = busy;
+}
+
+async function refreshSavedVps() {
+  try { savedVps = await result(api.savedVps()); }
+  catch (error) { message(error.message); }
+  render();
+}
+
+async function restoreLogin(id) {
+  activity(id ? '正在连接所选 VPS…' : '正在检查此设备保存的登录…');
+  const restored = await result(api.restoreLogin(id));
   if (restored.kind === 'none') return;
-  if (restored.settings) {
+  if (restored.kind === 'connected' || restored.switched) disconnected(false);
+  if (restored.settings && !connected) {
     setService('managed');
-    for (const [key, value] of Object.entries(restored.settings)) {
-      connectionForm.elements[key].value = value;
-    }
-    $('saved-login-status').textContent = '此设备已保存登录。';
+    connectionForm.reset();
+    for (const [key, value] of Object.entries(restored.settings)) connectionForm.elements[key].value = value;
+    render();
   }
   if (restored.kind !== 'connected') {
-    message(restored.message);
+    message(restored.message + (connected ? ' 当前仍连接 ' + vpsName() + '。' : ''));
     return;
   }
-  await changeConnection({ kind: 'connected' });
-  loginForm.elements.remember.checked = true;
+  await changeConnection(restored);
   if (restored.snapshot?.kind === 'snapshot') {
     lastSnapshot = restored.snapshot;
     mode = 'dashboard';
@@ -429,10 +478,14 @@ async function restoreLogin() {
   }
 }
 
-$('forget-login').onclick = () => run(async () => {
-  await result(api.forgetLogin());
-  loginForm.elements.remember.checked = false;
-  $('saved-login-status').textContent = '已清除登录记录。下次打开时请手动连接。';
+$('vps-select').onchange = render;
+$('vps-switch').onclick = () => run(() => restoreLogin($('vps-select').value));
+$('vps-new').onclick = () => run(async () => {
+  await result(api.disconnect());
+  disconnected(false);
+  connectionForm.reset();
+  setService('new');
+  connectionForm.elements.host.focus();
 });
 
 function element(tag, text, className = '') {
@@ -977,6 +1030,9 @@ function setService(next) {
 function loginScreen(hint) {
   mode = 'login';
   loginForm.elements.username.value = managed() ? 'sbadmin' : '';
+  const profile = savedVps.find(vps => vps.id === activeVps);
+  loginForm.elements.remember.checked = Boolean(profile);
+  loginForm.elements.vpsName.value = profile?.name || '';
   $('login-hint').textContent = hint || '请输入这台服务器的后台账号与密码。';
   render();
 }
@@ -1177,5 +1233,8 @@ result(api.appVersion()).then(version => {
   $('app-version').hidden = $('update-version').hidden = false;
 }).catch(() => {});
 preferences(false).then(checkUpdate);
-run(restoreLogin);
+run(async () => {
+  await refreshSavedVps();
+  await restoreLogin();
+});
 setInterval(checkUpdate, 60 * 60 * 1000);

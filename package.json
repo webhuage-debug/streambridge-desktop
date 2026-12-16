@@ -1,7 +1,7 @@
 {
   "name": "streambridge-desktop",
   "productName": "StreamGo 即刻推流",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "private": true,
   "description": "StreamGo desktop client for VPS live streaming",
   "author": "StreamGo contributors",
