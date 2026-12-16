@@ -103,6 +103,7 @@ input[type=checkbox] { width: 16px; height: 16px; flex: none; margin: 0; accent-
 .outputs { display: grid; width: 100%; gap: 6px; }
 .output { display: flex; gap: 5px 12px; flex-wrap: wrap; align-items: center; padding: 10px 14px; background: var(--base); border-radius: 9px; }
 .output small { width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+.log-diagnostics { white-space: pre-wrap; overflow-wrap: anywhere; }
 #log-controls select { width: auto; max-width: 100%; }
 .row time { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 button, label, select { overflow-wrap: anywhere; }

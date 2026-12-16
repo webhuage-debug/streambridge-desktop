@@ -9,6 +9,8 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import psutil
 import pyotp
@@ -155,7 +157,8 @@ def verify_playlist_and_deletion():
 def verify_adaptive_outputs():
     path = ROOT / "long-gop.mkv"
     subprocess.run([FF, "-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=1440x810:r=30",
-                    "-t", "6.4", "-c:v", "libx264", "-threads", "1", "-g", "200", "-an", str(path)],
+                    "-vf", "drawbox=color=black:t=fill:enable='between(t,2,4)'",
+                    "-t", "6.4", "-c:v", "libx264", "-threads", "1", "-g", "200", "-sc_threshold", "0", "-an", str(path)],
                    check=True, timeout=30)
     blob = path.read_bytes()
     digest = hashlib.sha256(blob).hexdigest()
@@ -205,16 +208,73 @@ def verify_adaptive_outputs():
                 "-show_packets", "-show_entries", "packet=pts_time,flags", "-of", "json", str(capture)], timeout=10))["packets"]
             keyframes = [float(p["pts_time"]) for p in packets if p["flags"].startswith("K")]
             assert len(keyframes) >= 3 and all(abs(y - x - interval) < .06 for x, y in zip(keyframes, keyframes[1:])), keyframes
+            frame = subprocess.check_output([FF, "-nostdin", "-v", "error", "-ss", "3", "-i", str(capture),
+                "-frames:v", "1", "-vf", "scale=2:2", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"], timeout=10)
+            assert len(frame) == 12 and max(frame) < 12, frame
         post("job", name="reuse", asset=original.json["id"], target=targets, adaptive="on", loop="off")
         assert state()["tasks"][0]["canStart"]
         with db() as c:
             assert c.execute("SELECT COUNT(*) FROM live_cache").fetchone()[0] == 3
-        print("PASS one source, gated start, three RTMP profiles, original integrity and rendition reuse", flush=True)
+        print("PASS three RTMP profiles stream synthetic black and silent sections through to the end", flush=True)
     finally:
         for receiver, _ in receivers:
             if receiver.poll() is None:
                 receiver.terminate()
                 receiver.wait(timeout=10)
+
+
+def verify_finish_state():
+    import worker
+
+    progress = worker.Run()
+    progress.read(SimpleNamespace(stdout=["out_time_us=2000000", "total_size=N/A", "progress=continue"]), False)
+    assert progress.sample[0] == 2 and progress.sample[2] > 0
+    first = progress.sample
+    progress.read(SimpleNamespace(stdout=["out_time_us=2000000", "total_size=N/A", "progress=continue"]), False)
+    assert progress.sample == first
+    asset = next(entry["id"] for entry in state()["assets"] if entry["name"] == "试播测试图.mp4")
+    for outcome in ("done", "tail_timeout", "midstream_timeout", "connect_timeout"):
+        post("job", name=outcome, asset=asset, target="1")
+        job = state()["tasks"][0]["id"]
+        with db(True) as c:
+            now = time.time() - 11
+            c.execute("UPDATE heartbeat SET beat=?", (time.time(),))
+            c.execute("UPDATE outputs SET wanted=1,state='running',run='fixture',progress=729,seen=? WHERE job=?", (now, job))
+            row = c.execute(worker.query + " WHERE o.job=?", (job,)).fetchone()
+        run = worker.Run()
+        run.tx = Mock()
+        run.tx.poll.return_value = 0 if outcome == "done" else None
+        run.close = Mock()
+        run.sample = (730, 1024, now + 0.1, 0) if outcome != "connect_timeout" else run.sample
+        run.last = time.monotonic() - worker.CONNECT_TIMEOUT - 1
+        worker.active[row["id"]] = run
+        if outcome == "tail_timeout":
+            run.errors(SimpleNamespace(stderr=["[out#0/flv @ 00001] [verbose] All streams finished\n"]), False, True)
+            worker.poll(row)
+            assert outputs(state())[0]["state"] == "finishing"
+            run.finished_muxing -= 21
+        if outcome == "midstream_timeout":
+            worker.poll(row)
+            run.close.assert_not_called()
+            run.last = time.monotonic() - worker.SEND_TIMEOUT - 1
+            run.redactions = ("example-secret",)
+            run.errors(SimpleNamespace(stderr=["[rtmp @ 00001] [error] I/O error rtmps://example.com/live/example-secret\n",
+                                               "[warning] example-secret: TCP connection stalled\n"]), False, True)
+        worker.poll(row)
+        actual = outputs(state())[0]
+        if outcome == "done":
+            assert actual["state"] == "done" and actual["seconds"] == 730, actual
+        else:
+            assert actual["state"] == "error", actual
+            reasons = {"tail_timeout":"片尾关闭连接超时", "midstream_timeout":"发送超时", "connect_timeout":"连接超时"}
+            assert actual["reason"] == reasons[outcome], actual
+            history = api.get("/v1/snapshot", query_string={"job": job}, headers=headers).json["events"]
+            detail = next(event["action"] for event in history if "FFmpeg 发送诊断" in event["action"])
+            assert "StreamGo 已终止进程" in detail
+            assert ("0.00" if outcome == "connect_timeout" else "730.00") + " 秒" in detail
+            if outcome == "midstream_timeout":
+                assert "TCP connection stalled" in detail and "example-secret" not in detail and "example.com" not in detail
+    print("PASS clean ending, RTMP close timeout, midstream timeout, missing byte count and redacted diagnostics", flush=True)
 
 
 try:
@@ -294,6 +354,9 @@ try:
     print("PASS manual recovery hold, one-shot completion and MFA invalidation", flush=True)
     verify_playlist_and_deletion()
     verify_adaptive_outputs()
+    shutdown()
+    proc = None
+    verify_finish_state()
 finally:
     if proc and proc.poll() is None:
         shutdown()

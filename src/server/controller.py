@@ -259,6 +259,9 @@ def status():
         capable = adaptive_ready(c)
         preparing = c.execute("SELECT 1 FROM live_cache WHERE state='preparing' LIMIT 1").fetchone()
         for task in workspace["tasks"]:
+            for output in task["outputs"]:
+                if output["state"] in ("running", "stalled") and output["reason"] == "已到片尾，正在关闭连接":
+                    output["state"] = "finishing"
             if preparing and not task["active"]:
                 task["canStart"] = False
             if task["id"] in plans:

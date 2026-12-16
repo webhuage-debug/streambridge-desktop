@@ -1,16 +1,25 @@
 """One supervisor per installation. Only operates on its own subprocess handles."""
 import os
 import random
+import re
 import secrets
 import signal
 import socket
 import subprocess
 import threading
 import time
+from collections import deque
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 from store import FF, ROOT, audit, db
 
 DELAYS = (5, 15, 45)
+CONNECT_TIMEOUT = 20
+SEND_TIMEOUT = 60
+FINISH_TIMEOUT = 20
+FINISHING = "已到片尾，正在关闭连接"
+FFMPEG_DIAGNOSTIC = re.compile(r"^(?:\[[^\]]+\] )?\[(warning|error|fatal|panic)\] (.*)$")
+STREAM_URL = re.compile(r"[a-z][a-z0-9+.-]*://[^\s'\"<>]+", re.IGNORECASE)
 closing = threading.Event()
 owner = secrets.token_hex(8)
 active = {}
@@ -48,6 +57,10 @@ class Run:
         self.received = 0
         self.permanent = False
         self.last = time.monotonic()
+        self.finished_muxing = None
+        self.diagnostics = deque(maxlen=16)
+        self.send_readers = []
+        self.redactions = ()
 
     def read(self, proc, receiver):
         duration = size = 0
@@ -62,26 +75,42 @@ class Run:
                     self.received = time.time()
                 else:
                     prev, count, stamp, rate = self.sample
-                    if duration > prev and size > count:
+                    if duration > prev or size > count:
                         now = time.time()
-                        rate = round((size-count)*8 / max(0.01, now-stamp)/1000) if stamp else None
-                        self.sample = (duration, size, now, rate)
+                        rate = round((size-count)*8 / max(0.01, now-stamp)/1000) if stamp and size > count else None
                         self.last = time.monotonic()
+                        self.sample = (max(duration, prev), max(size, count), now, rate)
 
-    def errors(self, proc):
+    def errors(self, proc, receiver, observe_finish):
         for line in proc.stderr:
-            if any(msg in line.lower() for msg in ("unauthorized", "authentication failed", "forbidden",
+            # FFmpeg announces the last muxed packet before closing the output connection.
+            if observe_finish and line.startswith("[out#0/flv @ ") and line.rstrip().endswith("All streams finished"):
+                self.finished_muxing = time.monotonic()
+            diagnostic = FFMPEG_DIAGNOSTIC.match(line.strip())
+            if receiver or not diagnostic:
+                continue
+            level, message = diagnostic.groups()
+            if level != "warning" and any(text in message.lower() for text in ("unauthorized", "authentication failed", "forbidden",
                     "invalid data", "permission denied", "unsupported codec", "invalid stream key")):
                 self.permanent = True
+            message = STREAM_URL.sub("[地址已隐藏]", message)
+            for secret in self.redactions:
+                message = message.replace(secret, "[已隐藏]")
+            message = "".join(character for character in message if character.isprintable())
+            self.diagnostics.append(f"[{level}] {message[:240]}")
 
-    def spawn(self, args, receiver=False):
-        proc = subprocess.Popen([FF, "-nostdin", "-hide_banner", "-loglevel", "error",
+    def spawn(self, args, receiver=False, observe_finish=False):
+        level = "level+verbose" if observe_finish else "level+warning"
+        proc = subprocess.Popen([FF, "-nostdin", "-hide_banner", "-loglevel", level,
                                  "-nostats", "-progress", "pipe:1", *args],
                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 text=True, encoding="utf8", errors="replace",
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        for fn, params in [(self.read, (proc, receiver)), (self.errors, (proc,))]:
-            threading.Thread(target=fn, args=params, daemon=True).start()
+        for fn, params in [(self.read, (proc, receiver)), (self.errors, (proc, receiver, observe_finish))]:
+            reader = threading.Thread(target=fn, args=params, daemon=True)
+            reader.start()
+            if not receiver:
+                self.send_readers.append(reader)
         return proc
 
     def start(self, row):
@@ -100,14 +129,23 @@ class Run:
             time.sleep(0.45)
             if self.rx.poll() is not None:
                 raise OSError()
+        url_parts = urlsplit(url)
+        parts = url_parts.path.lstrip("/").split("/")
+        credentials = {"/".join(parts[index:]) for index in range(len(parts))}
+        credentials.update((url_parts.query, url_parts.fragment))
+        credentials.update(value for _, value in parse_qsl(url_parts.query, keep_blank_values=False))
+        self.redactions = tuple(sorted({form for value in credentials for form in (value, unquote(value)) if form},
+                                       key=len, reverse=True))
         loop = ["-stream_loop", "-1"] if row["loop"] else []
         self.tx = self.spawn([*loop, "-re", "-protocol_whitelist", "file", "-f", "mov", "-i", str(media),
                               "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-f", "flv",
-                              "-flvflags", "no_duration_filesize", url])
+                              "-flvflags", "no_duration_filesize", url], observe_finish=not row["loop"])
 
     def close(self):
         terminate(self.tx)
         terminate(self.rx)
+        for reader in self.send_readers:
+            reader.join(timeout=0.25)
 
 
 def transition(c, row, state, reason="", delay=0):
@@ -187,28 +225,54 @@ def poll(row):
         return
     exitcode = run.tx.poll()
     duration, _, stamp, rate = run.sample
-    if row["wanted"] and exitcode is None and time.monotonic() - run.last < 20:
-        if stamp and stamp != row["seen"]:
+    finished = run.finished_muxing
+    timeout = SEND_TIMEOUT if stamp else CONNECT_TIMEOUT
+    if finished is not None:
+        timeout = FINISH_TIMEOUT
+    stalled_for = time.monotonic() - max(run.last, finished or 0)
+    if row["wanted"] and exitcode is None and stalled_for < timeout:
+        reason = FINISHING if finished is not None else ""
+        if stamp and (stamp != row["seen"] or reason != row["reason"]):
             with db(True) as c:
-                changed = c.execute("""UPDATE outputs SET state='running',progress=?,kbps=?,seen=?,received=?,
+                changed = c.execute("""UPDATE outputs SET state='running',progress=?,kbps=?,seen=?,received=?,reason=?,
                                     attempts=CASE WHEN ?>=60 THEN 0 ELSE attempts END
                                     WHERE id=? AND run=? AND wanted=1""",
-                                    (duration, rate, stamp, run.received, duration, ident, row["run"])).rowcount
+                                    (duration, rate, stamp, run.received, reason, duration, ident, row["run"])).rowcount
                 if changed and row["state"] != "running":
                     audit(c, "输出 #%d · 已发送数据" % ident, "success", row["job"], row["run"])
         return
+    watchdog = row["wanted"] and exitcode is None
+    if watchdog:
+        # Progress can arrive while the supervisor is reading the previous sample.
+        if run.sample[2] != stamp or run.finished_muxing != finished or time.monotonic() - run.last < timeout:
+            return
+    before_termination = run.diagnostics.copy() if watchdog else None
     run.close()
+    duration, size, stamp, _ = run.sample
+    finished = finished if watchdog else run.finished_muxing
     active.pop(ident)
     with db(True) as c:
         current = c.execute(query + " WHERE o.id=?", (ident,)).fetchone()
+        if stamp > current["seen"]:
+            c.execute("UPDATE outputs SET progress=?,seen=? WHERE id=?", (duration, stamp, ident))
         if not current["wanted"]:
             transition(c, current, "stopped")
         elif exitcode == 0 and not current["loop"]:
             transition(c, current, "done")
-        elif run.permanent:
-            failure(c, current, "请检查平台授权和文件格式", True)
         else:
-            failure(c, current, "发送超时" if exitcode is None else "推流中断，请核对网络和目标")
+            if run.permanent:
+                reason = "请检查平台授权和文件格式"
+            elif finished is not None:
+                reason = "片尾关闭连接超时" if watchdog else "片尾关闭连接失败"
+            else:
+                reason = ("发送超时" if stamp else "连接超时") if watchdog else "推流中断，请核对网络和目标"
+            trigger = f"{stalled_for:.1f} 秒无进度，StreamGo 已终止进程" if watchdog else f"进程退出码 {exitcode}"
+            details = [trigger + f" · 上次进度 {duration:.2f} 秒" + (f" · 已发送 {size} 字节" if size else "")]
+            diagnostics = before_termination if watchdog else run.diagnostics.copy()
+            details.extend(diagnostics or ["FFmpeg 在此之前未报告警告或错误。"])
+            audit(c, f"输出 #{ident} · FFmpeg 发送诊断\n" + "\n".join(details),
+                  "warning", current["job"], current["run"])
+            failure(c, current, reason, run.permanent)
 
 
 def main():

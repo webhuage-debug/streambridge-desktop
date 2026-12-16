@@ -480,10 +480,15 @@ function updateLogs() {
   const visible = events?.filter(entry => !level || entry.level.toLowerCase() === level);
   const labels = { success: '成功', info: '信息', warning: '警告', error: '错误' };
   const empty = events ? '暂无符合条件的事件' : live ? '暂时无法读取日志' : '登录后同步后台事件';
-  list('log-list', visible, empty, entry => [
-    element('time', entry.time), element('span', labels[entry.level] || entry.level,'badge'),
-    element('strong', [entry.job && '任务 #' + entry.job, entry.action, entry.run].filter(Boolean).join(' · '))
-  ]);
+  list('log-list', visible, empty, entry => {
+    const [action, ...details] = entry.action.split('\n');
+    const title = [entry.job && '任务 #' + entry.job, action, entry.run].filter(Boolean).join(' · ');
+    const summary = details.length ? element('details') : element('strong', title);
+    if (details.length) {
+      summary.append(element('summary', title), element('pre', details.join('\n'), 'log-diagnostics'));
+    }
+    return [element('time', entry.time), element('span', labels[entry.level] || entry.level,'badge'), summary];
+  });
 }
 
 let clientLogRead = 0;
@@ -1037,7 +1042,7 @@ function updateChoices(workspace) {
 function outputList(outputs) {
   const wrap = element('div','','outputs');
   const names = {queued:'等待启动',starting:'正在连接',running:'发送中',retry:'等待重试',stopped:'已停止',
-    done:'已播完',hold:'待确认',error:'失败',offline:'状态未知',stalled:'进度停滞',stopping:'正在停止'};
+    done:'已播完',hold:'待确认',error:'失败',offline:'状态未知',stalled:'进度停滞',finishing:'正在收尾',stopping:'正在停止'};
   for (const out of outputs) {
     const row = element('div','','output');
     const state = connected ? out.state : 'offline';
