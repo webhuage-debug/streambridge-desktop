@@ -126,6 +126,7 @@ async function withBackend(fn) {
 }
 
 function registerHandlers() {
+  handler('app-version', () => app.getVersion());
   handler('client-logs', () => clientLog.snapshot());
   handler('close-preference', value => value === undefined ? closePreference : saveClosePreference(value));
   handler('close-choice', input => {

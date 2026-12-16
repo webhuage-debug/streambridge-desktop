@@ -3,6 +3,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('streamBridge', {
+  appVersion: () => ipcRenderer.invoke('streambridge:app-version'),
   preferences: value => ipcRenderer.invoke('streambridge:preferences', value),
   closePreference: value => ipcRenderer.invoke('streambridge:close-preference', value),
   chooseClose: value => ipcRenderer.invoke('streambridge:close-choice', value),

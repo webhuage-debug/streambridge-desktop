@@ -855,7 +855,6 @@ async function checkUpdate() {
   } catch {
     info = { status: 'unavailable', message: '暂时无法检查更新，请稍后重试。' };
   }
-  if (info.current) $('update-version').textContent = 'v' + info.current;
   const available = info.status === 'available';
   const ready = Boolean(readyUpdateTag && (info.tag === readyUpdateTag || info.status === 'unavailable'));
   releaseTag = ready ? readyUpdateTag : info.tag;
@@ -1160,6 +1159,11 @@ $('account-form').onsubmit = event => {
 setService('new');
 navigate('home');
 updateLists();
+result(api.appVersion()).then(version => {
+  $('app-version').textContent = 'v' + version;
+  $('update-version').textContent = 'v' + version;
+  $('app-version').hidden = $('update-version').hidden = false;
+}).catch(() => {});
 preferences(false).then(checkUpdate);
 run(restoreLogin);
 setInterval(checkUpdate, 60 * 60 * 1000);
