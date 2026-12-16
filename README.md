@@ -50,7 +50,7 @@
 | 0.2.0 | 六个工作区、原版单目标视频任务 | [兼容模式构建](https://github.com/webhuage-debug/streambridge-desktop/actions/runs/48763760575) |
 | 0.3.0 | 独立部署、多账号输出、断开后继续运行、隔离试播和恢复 | [部署测试](https://github.com/webhuage-debug/streambridge-desktop/actions/runs/48777477702) · [同步修复](https://github.com/webhuage-debug/streambridge-desktop/actions/runs/48778509076) |
 
-[按提交查看开发过程](CHANGELOG.md) · [阅读本版说明](docs/releases/v1.0.3.md) · [从源码运行及参与开发](docs/DEVELOPMENT.md)
+[按提交查看开发过程](CHANGELOG.md) · [阅读本版说明](docs/releases/v1.0.4.md) · [从源码运行及参与开发](docs/DEVELOPMENT.md)
 
 ## 兼容与运行说明
 
