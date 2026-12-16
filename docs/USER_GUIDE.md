@@ -104,8 +104,13 @@ SSH 端口通常为 `22`，用于登录 VPS。管理端口位于 VPS 内部，�
 | 通用横屏（Facebook、YouTube、Twitch） | 1280 × 720 | 30 fps | 2 秒 | 3 Mbps |
 | X Media Studio Producer | 1280 × 720 | 30 fps | 3 秒 | 9 Mbps |
 | TikTok LIVE 竖屏 | 720 × 1280 | 25 fps | 2 秒 | 2.5 Mbps |
+| 微信视频号竖屏 | 720 × 1620（4:9） | 30 fps | 2 秒 | 3 Mbps |
+| 微信视频号横屏、自定义横屏 | 1280 × 720（16:9） | 30 fps | 2 秒 | 3 Mbps |
+| 小红书竖屏、自定义竖屏 | 720 × 1280（9:16） | 30 fps | 2 秒 | 2.5 Mbps |
 
-同一任务可以同时发送横屏和竖屏。同一素材或片单、同一规格的目标可复用副本。请用平台提供的 RTMP 或 RTMPS 地址及直播密钥，在预览中检查收流。
+同一任务可以同时发送横屏和竖屏。同一素材或片单、同一规格的目标可复用副本。视频号和小红书请在「直播平台」手动选择。素材与目标比例不同时，副本会保留完整画面并补边，例如 9:16 原片输出到视频号 4:9 时会在上下补边。
+
+表中参数是 StreamGo 的输出预设。视频号画幅参考[腾讯广告推流指引](https://training.tencentads.com/uploads/202108/qScnaaFK_t6LQKJ.pdf#page=15)。小红书预设用于测试[三方推流](https://docs.byteplus.com/en/docs/byteplus-livesaas/going-live-on-xiaohongshu-via-rtmp-zh-cn)，具体推流权限和收流效果以账号的直播间为准。
 
 ## 看懂状态与日志
 

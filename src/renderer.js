@@ -470,6 +470,17 @@ function options(id, items, empty) {
   if (items.some(item => item.id === previous)) select.value = previous;
 }
 
+const legacyPlatformOptions = [...$('target-platform').options].slice(1);
+
+function updatePlatformChoices(choices) {
+  if (unchanged('platform-choices', choices)) return;
+  const select = $('target-platform');
+  const previous = select.value;
+  const items = choices ? choices.map(item => new Option(item.name, item.id)) : legacyPlatformOptions;
+  select.replaceChildren(new Option('根据推流地址自动识别', ''), ...items);
+  if (items.some(item => item.value === previous)) select.value = previous;
+}
+
 function updateLogs() {
   const live = connected && mode === 'dashboard';
   const events = lastSnapshot?.events;
@@ -524,6 +535,7 @@ function updateLists() {
   const ready = connected && mode === 'dashboard';
   const workspace = ready && lastSnapshot?.workspace;
   const hint = ready ? '无法读取视频任务和目标，请检查后台版本并刷新。' : '登录后同步服务器数据';
+  updatePlatformChoices(workspace?.platformChoices);
   if (workspace?.managed) {
     uploads = workspace.assets;
     updateChoices(workspace);

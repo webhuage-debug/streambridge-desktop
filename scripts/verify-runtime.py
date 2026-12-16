@@ -95,16 +95,19 @@ def interrupt():
     child.wait(timeout=5)
 
 
-def upload_clip(name, color, audio):
+def upload_clip(name, color, audio, size="320x180", source_only=False):
     path = ROOT / (color + ".mp4")
-    command = [FF,"-nostdin","-v","error","-f","lavfi","-i",f"color=c={color}:s=320x180:r=25"]
+    command = [FF,"-nostdin","-v","error","-f","lavfi","-i",f"color=c={color}:s={size}:r=25"]
     if audio:
         command += ["-f","lavfi","-i","sine=frequency=440:sample_rate=44100","-c:a","aac"]
     subprocess.run([*command,"-t","1.4","-c:v","libx264","-threads","1",str(path)], check=True, timeout=20)
     clip = path.read_bytes()
     path.unlink()
     digest = hashlib.sha256(clip).hexdigest()
-    response = api.post("/v1/media/lossless",data=clip,headers={**headers,"X-SHA256":digest,"X-Filename":name})
+    upload_headers = {**headers, "X-SHA256": digest, "X-Filename": name}
+    if source_only:
+        upload_headers["X-Source-Only"] = "1"
+    response = api.post("/v1/media/lossless", data=clip, headers=upload_headers)
     assert response.status_code == 200 and response.json["sourceDigest"] == digest, response.json
     return response.json["id"], digest, clip
 
@@ -176,7 +179,8 @@ def verify_adaptive_outputs():
     running = wait(lambda s: all(o["received"] for o in s["tasks"][-1]["outputs"]))["tasks"][-1]
     receivers = []
     try:
-        specs = [("facebook", 1280, 720, 30, 2), ("x", 1280, 720, 30, 3), ("tiktok", 720, 1280, 25, 2)]
+        specs = [("facebook", 1280, 720, 30, 2), ("x", 1280, 720, 30, 3),
+                 ("tiktok", 720, 1280, 25, 2), ("wechat", 720, 1620, 30, 2)]
         for platform, *_ in specs:
             with socket.socket() as sock:
                 sock.bind(("127.0.0.1", 0))
@@ -215,13 +219,49 @@ def verify_adaptive_outputs():
         post("job", name="reuse", asset=original.json["id"], target=targets, adaptive="on", loop="off")
         assert state()["tasks"][0]["canStart"]
         with db() as c:
-            assert c.execute("SELECT COUNT(*) FROM live_cache").fetchone()[0] == 3
-        print("PASS three RTMP profiles stream synthetic black and silent sections through to the end", flush=True)
+            assert c.execute("SELECT COUNT(*) FROM live_cache").fetchone()[0] == len(specs)
+        print("PASS four RTMP profiles stream synthetic black and silent sections through to the end", flush=True)
     finally:
         for receiver, _ in receivers:
             if receiver.poll() is None:
                 receiver.terminate()
                 receiver.wait(timeout=10)
+
+
+def verify_portrait_presets():
+    assert {item["id"] for item in state()["platformChoices"]} >= {
+        "facebook", "youtube", "twitch", "x", "tiktok", "wechat", "wechat_landscape", "xiaohongshu",
+        "custom", "custom_portrait",
+    }
+    asset, digest, blob = upload_clip("Portrait.mp4", "red", False, size="180x320", source_only=True)
+    url = "rtmp://127.0.0.1:12345/live"
+    for platform in ("xiaohongshu", "custom_portrait"):
+        post("target", name=platform, url=url, key=platform, platform=platform)
+    targets = {t["name"]: t for t in state()["targets"] if t["name"] in ("xiaohongshu", "custom_portrait")}
+    xiaohongshu = targets["xiaohongshu"]["id"]
+    update = dict(id=xiaohongshu, name="xiaohongshu", url=url, key="new", platform="")
+    post("target", **update, platformChoices="on")
+    assert next(t for t in state()["targets"] if t["id"] == xiaohongshu)["platform"] == "custom"
+    post("target", **dict(update, platform="xiaohongshu"))
+    post("target", **update)
+    assert next(t for t in state()["targets"] if t["id"] == xiaohongshu)["platformOverride"] == "xiaohongshu"
+    post("job", name="portrait", asset=asset, target=[t["id"] for t in targets.values()], adaptive="on")
+    task = wait(lambda s: s["tasks"][0]["canStart"], 40)["tasks"][0]
+    assert [output["preparation"]["profile"] for output in task["outputs"]] == ["portrait", "portrait"]
+    with db() as c:
+        rows = c.execute("SELECT DISTINCT p.spec, m.digest FROM output_plans p JOIN outputs o ON o.id=p.output "
+                         "JOIN media m ON m.id=o.media WHERE o.job=?", (task["id"],)).fetchall()
+    assert len(rows) == 1
+    rendition = ROOT / rows[0]["digest"]
+    probe = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                                     "stream=width,height,r_frame_rate", "-of", "json", str(rendition)], timeout=10)
+    assert json.loads(probe)["streams"] == [dict(width=720, height=1280, r_frame_rate="30/1")]
+    frame = subprocess.check_output([FF, "-nostdin", "-v", "error", "-ss", "0.5", "-i", str(rendition),
+                                     "-frames:v", "1", "-vf", "scale=2:2", "-pix_fmt", "rgb24",
+                                     "-f", "rawvideo", "pipe:1"], timeout=10)
+    assert len(frame) == 12 and all(frame[i] > 180 and max(frame[i+1:i+3]) < 40 for i in range(0, 12, 3)), frame
+    assert (ROOT / digest).read_bytes() == blob
+    print("PASS portrait preset selection, legacy updates, source preservation and shared 9:16 copy", flush=True)
 
 
 def verify_finish_state():
@@ -414,6 +454,7 @@ try:
     print("PASS manual recovery hold, one-shot completion and MFA invalidation", flush=True)
     verify_playlist_and_deletion()
     verify_adaptive_outputs()
+    verify_portrait_presets()
     shutdown()
     proc = None
     verify_finish_state()

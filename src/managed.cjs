@@ -131,6 +131,7 @@ async function managedAction(backend, action, input, progress) {
     route = 'target';
     body = {name:input.name, url:input.url, key:input.key, id:input.id || ''};
     if (backend.workspace?.adaptiveTasks) body.platform = input.platform || '';
+    if (backend.workspace?.platformChoices) body.platformChoices = 'on';
   } else if (action === 'control') {
     route = 'control';
     body = {id:input.id, command:input.command, revision:input.revision};

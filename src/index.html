@@ -159,7 +159,7 @@
           <fieldset class="fields" id="target-fields" disabled>
             <label>目标名称<input name="name" required maxlength="100" placeholder="如 YouTube 主频道"></label>
             <label>推流地址<input name="url" required maxlength="2048" placeholder="rtmps://服务器地址/应用名"></label>
-            <label id="platform-field" hidden>直播平台<select name="platform">
+            <label id="platform-field" hidden>直播平台<select id="target-platform" name="platform">
               <option value="">根据推流地址自动识别</option><option value="facebook">Facebook</option>
               <option value="youtube">YouTube</option><option value="twitch">Twitch</option>
               <option value="x">X</option><option value="tiktok">TikTok</option><option value="custom">自定义横屏</option>

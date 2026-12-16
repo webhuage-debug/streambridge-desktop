@@ -40,10 +40,23 @@ LIVE_PROFILES = {
     "standard": (1280, 720, 30, 2, 3000, "720p 横屏"),
     "x": (1280, 720, 30, 3, 9000, "X 横屏"),
     "tiktok": (720, 1280, 25, 2, 2500, "TikTok 竖屏"),
+    "portrait": (720, 1280, 30, 2, 2500, "9:16 竖屏"),
+    "wechat_portrait": (720, 1620, 30, 2, 3000, "4:9 竖屏"),
 }
 LIVE_REVISION = 1
-PLATFORMS = {"facebook": "standard", "youtube": "standard", "twitch": "standard",
-             "x": "x", "tiktok": "tiktok", "custom": "standard"}
+PLATFORMS = {
+    "facebook": ("Facebook", "standard", ("facebook.com",)),
+    "youtube": ("YouTube", "standard", ("youtube.com", "google.com")),
+    "twitch": ("Twitch", "standard", ("twitch.tv",)),
+    "x": ("X", "x", ("pscp.tv", "x.com", "twitter.com")),
+    "tiktok": ("TikTok", "tiktok", ("tiktok.com", "tiktokv.com")),
+    "wechat": ("微信视频号 · 竖屏", "wechat_portrait", ()),
+    "wechat_landscape": ("微信视频号 · 横屏", "standard", ()),
+    "xiaohongshu": ("小红书 · 竖屏", "portrait", ()),
+    "custom": ("自定义横屏", "standard", ()),
+    "custom_portrait": ("自定义竖屏", "portrait", ()),
+}
+LEGACY_PLATFORMS = {"facebook", "youtube", "twitch", "x", "tiktok", "custom"}
 
 
 def bad(message, code=400):
@@ -141,9 +154,7 @@ def infer_platform(destination):
     if not destination:
         return "internal"
     host = (urlsplit(destination).hostname or "").rstrip(".").lower()
-    for platform, domains in (("facebook", ("facebook.com",)), ("youtube", ("youtube.com", "google.com")),
-                              ("twitch", ("twitch.tv",)), ("x", ("pscp.tv", "x.com", "twitter.com")),
-                              ("tiktok", ("tiktok.com", "tiktokv.com"))):
+    for platform, (_, _, domains) in PLATFORMS.items():
         if any(host == domain or host.endswith("." + domain) for domain in domains):
             return platform
     return "custom"
@@ -152,6 +163,18 @@ def infer_platform(destination):
 def target_platform(c, target_id, destination):
     row = c.execute("SELECT platform FROM target_platforms WHERE target=?", (target_id,)).fetchone()
     return row[0] if row else infer_platform(destination)
+
+
+def platform_profile(platform):
+    return PLATFORMS.get(platform, PLATFORMS["custom"])[1]
+
+
+def platform_catalog():
+    choices = []
+    for platform, (name, profile, _) in PLATFORMS.items():
+        width, height, *_ = LIVE_PROFILES[profile]
+        choices.append(dict(id=platform, name=f"{name} · {width}×{height}"))
+    return choices
 
 
 def verify(account, password, code):
@@ -273,7 +296,7 @@ def status():
                     JOIN media m ON m.id=s.media WHERE s.job=? ORDER BY position""", (task["id"],))]
         for item, row in zip(workspace["targets"], c.execute("SELECT id,destination FROM targets ORDER BY id")):
             item["platform"] = platform = target_platform(c, row["id"], row["destination"])
-            item["profile"] = LIVE_PROFILES[PLATFORMS.get(platform, "standard")][-1]
+            item["profile"] = LIVE_PROFILES[platform_profile(platform)][-1]
             override = c.execute("SELECT platform FROM target_platforms WHERE target=?", (row["id"],)).fetchone()
             item["platformOverride"] = override[0] if override else ""
         original_digests = {row[0] for row in c.execute("SELECT digest FROM media_originals")}
@@ -298,6 +321,7 @@ def status():
         workspace["mediaManagement"] = True
         workspace["adaptiveTasks"] = True
         workspace["adaptiveWorker"] = capable
+        workspace["platformChoices"] = platform_catalog()
         user = c.execute("SELECT instance,totp IS NOT NULL FROM account").fetchone()
         events = history(c)
     resources = dict(cpu=psutil.cpu_percent(), memory=psutil.virtual_memory().percent,
@@ -316,7 +340,7 @@ def target():
             or parts.query or parts.fragment or parts.port == 0 or any(ch.isspace() for ch in url+key)):
         return bad("请检查 RTMP 或 RTMPS 地址和流密钥。")
     destination = url.rstrip("/") + "/" + key.lstrip("/")
-    platform = request.form.get("platform", "")
+    platform = request.form.get("platform")
     if platform and platform not in PLATFORMS:
         return bad("请选择有效的直播平台。")
     with db(True) as c:
@@ -325,13 +349,15 @@ def target():
             if c.execute("SELECT 1 FROM outputs WHERE target=? AND (wanted OR state='stopping')", (ident,)).fetchone():
                 return bad("请先停止使用此目标的任务。", 409)
             selected = c.execute("SELECT platform FROM target_platforms WHERE target=?", (ident,)).fetchone()
+            # Older desktop dropdowns send an empty value when they cannot display a newer preset.
+            if selected and (platform is None or (platform == "" and selected[0] not in LEGACY_PLATFORMS
+                                                  and request.form.get("platformChoices") != "on")):
+                platform = selected[0]
             effective = platform or infer_platform(destination)
-            if "platform" not in request.form and selected:
-                effective = selected[0]
             if c.execute("""SELECT 1 FROM outputs o JOIN output_plans p ON p.output=o.id
                          JOIN live_cache r ON r.spec=p.spec WHERE o.target=? AND r.profile<>?
                          AND o.job NOT IN (SELECT job FROM deleted_jobs) LIMIT 1""",
-                         (ident, PLATFORMS.get(effective, "standard"))).fetchone():
+                         (ident, platform_profile(effective))).fetchone():
                 return bad("此目标已有任务使用不同的推流规格。请添加新目标，或先删除引用此目标的任务。", 409)
             if not c.execute("UPDATE targets SET name=?,destination=? WHERE id=? AND destination IS NOT NULL",
                              (field("name"), destination, ident)).rowcount:
@@ -341,7 +367,7 @@ def target():
         else:
             ident = c.execute("INSERT INTO targets(name,destination) VALUES(?,?)", (field("name"), destination)).lastrowid
             audit(c, "已添加推流目标", "success")
-        if "platform" in request.form:
+        if platform is not None:
             c.execute("DELETE FROM target_platforms WHERE target=?", (ident,))
             if platform:
                 c.execute("INSERT INTO target_platforms VALUES(?,?)", (ident, platform))
@@ -614,7 +640,7 @@ def create_adaptive_job(name, assets, targets, loop, recover):
                       ((job, i, ident, digest) for i, (ident, digest) in enumerate(zip(assets, sources))))
         for row in c.execute("""SELECT o.id,o.target,t.destination FROM outputs o JOIN targets t ON t.id=o.target
                                  WHERE o.job=?""", (job,)).fetchall():
-            profile = PLATFORMS.get(target_platform(c, row["target"], row["destination"]), "standard")
+            profile = platform_profile(target_platform(c, row["target"], row["destination"]))
             spec = hashlib.sha256(json.dumps([LIVE_REVISION, profile, sources]).encode()).hexdigest()
             cached = c.execute("SELECT state,media FROM live_cache WHERE spec=?", (spec,)).fetchone()
             if cached and cached["state"] == "ready":

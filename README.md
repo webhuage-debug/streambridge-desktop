@@ -50,10 +50,10 @@
 | 0.2.0 | 六个工作区、原版单目标视频任务 | [兼容模式构建](https://github.com/webhuage-debug/streambridge-desktop/actions/runs/48763760575) |
 | 0.3.0 | 独立部署、多账号输出、断开后继续运行、隔离试播和恢复 | [部署测试](https://github.com/webhuage-debug/streambridge-desktop/actions/runs/48777477702) · [同步修复](https://github.com/webhuage-debug/streambridge-desktop/actions/runs/48778509076) |
 
-[按提交查看开发过程](CHANGELOG.md) · [阅读本版说明](docs/releases/v1.0.5.md) · [从源码运行及参与开发](docs/DEVELOPMENT.md)
+[按提交查看开发过程](CHANGELOG.md) · [阅读本版说明](docs/releases/v1.0.6.md) · [从源码运行及参与开发](docs/DEVELOPMENT.md)
 
 ## 兼容与运行说明
 
 - 新版后台和原版后台可分端口共存。原版 `v20261011-1` 使用「连接原版后台」，保留单目标、当次会话素材等限制。当前没有原地迁移或自动升级。
-- 外部平台显示「发送中」表示 VPS 正在输出数据。请到各平台核对收流及公开状态。每项任务最多四路，三种输出规格已通过隔离收流验证。
+- 外部平台显示「发送中」表示 VPS 正在输出数据。请到各平台核对收流及公开状态。每项任务最多四路，四种输出规格已通过隔离收流验证。
 - 管理接口绑定 VPS 回环地址。目标密钥和验证器种子保存在服务器受限目录，数据库未对这两类值另行加密。请保护服务器及备份，提交问题时遮盖凭据、二维码和主机信息。
