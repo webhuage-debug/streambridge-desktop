@@ -1,4 +1,5 @@
 """One supervisor per installation. Only operates on its own subprocess handles."""
+import json
 import os
 import random
 import re
@@ -6,9 +7,11 @@ import secrets
 import signal
 import socket
 import subprocess
+import tempfile
 import threading
 import time
 from collections import deque
+from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 from store import FF, ROOT, audit, db
@@ -17,6 +20,8 @@ DELAYS = (5, 15, 45)
 CONNECT_TIMEOUT = 20
 SEND_TIMEOUT = 60
 FINISH_TIMEOUT = 20
+MAX_AUDIO_OVERRUN = 2
+AUDIO_LOOP_SEGMENTS = 128
 FINISHING = "已到片尾，正在关闭连接"
 FFMPEG_DIAGNOSTIC = re.compile(r"^(?:\[[^\]]+\] )?\[(warning|error|fatal|panic)\] (.*)$")
 STREAM_URL = re.compile(r"[a-z][a-z0-9+.-]*://[^\s'\"<>]+", re.IGNORECASE)
@@ -50,6 +55,25 @@ def terminate(p):
             p.wait(timeout=3)
 
 
+def video_window(media):
+    """Limit exceptional audio tails to the end of the video on the streaming timeline."""
+    try:
+        probe = subprocess.run([os.environ.get("FFPROBE_PATH", "ffprobe"), "-v", "error", "-protocol_whitelist", "file",
+                                "-f", "mov", "-show_entries", "format=start_time:stream=codec_type,start_time,duration",
+                                "-of", "json", str(media)], capture_output=True, check=True, timeout=2)
+        metadata = json.loads(probe.stdout)
+        video = next(track for track in metadata["streams"] if track["codec_type"] == "video")
+        audio = next(track for track in metadata["streams"] if track["codec_type"] == "audio")
+        video_end = float(video["start_time"]) + float(video["duration"])
+        audio_end = float(audio["start_time"]) + float(audio["duration"])
+        duration = video_end - float(metadata["format"].get("start_time", 0))
+        if duration > 0 and audio_end - video_end > MAX_AUDIO_OVERRUN:
+            return video_end, duration
+    except (OSError, subprocess.SubprocessError, KeyError, ValueError, TypeError, StopIteration):
+        pass
+    return None
+
+
 class Run:
     def __init__(self):
         self.tx = self.rx = None
@@ -61,6 +85,7 @@ class Run:
         self.diagnostics = deque(maxlen=16)
         self.send_readers = []
         self.redactions = ()
+        self.audio_playlist = None
 
     def read(self, proc, receiver):
         duration = size = 0
@@ -136,16 +161,36 @@ class Run:
         credentials.update(value for _, value in parse_qsl(url_parts.query, keep_blank_values=False))
         self.redactions = tuple(sorted({form for value in credentials for form in (value, unquote(value)) if form},
                                        key=len, reverse=True))
-        loop = ["-stream_loop", "-1"] if row["loop"] else []
-        self.tx = self.spawn([*loop, "-re", "-protocol_whitelist", "file", "-f", "mov", "-i", str(media),
-                              "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-f", "flv",
+        stream_inputs, audio_map = self.stream_inputs(media, row["loop"])
+        self.tx = self.spawn([*stream_inputs, "-map", "0:v:0", "-map", audio_map, "-c", "copy", "-f", "flv",
                               "-flvflags", "no_duration_filesize", url], observe_finish=not row["loop"])
+
+    def stream_inputs(self, media, looping):
+        clock = ["-stream_loop", "-1"] if looping else []
+        base = [*clock, "-re", "-protocol_whitelist", "file"]
+        window = video_window(media)
+        if window is None:
+            return [*base, "-f", "mov", "-i", str(media)], "0:a:0?"
+        video_end, duration = window
+        # Keep video packets on their native input. The separate audio playlist sets each loop's
+        # timestamp explicitly, so fractional AAC packets do not accumulate an A/V delay.
+        segment = f"file {media.name}\noutpoint {video_end:.6f}\nduration {duration:.6f}\n"
+        with tempfile.NamedTemporaryFile(mode="w", encoding="ascii", dir=ROOT, prefix=".streamgo-audio-",
+                                         suffix=".ffconcat", delete=False) as playlist:
+            self.audio_playlist = Path(playlist.name)
+            playlist.write("ffconcat version 1.0\n")
+            playlist.write(segment * (AUDIO_LOOP_SEGMENTS if looping else 1))
+        return [*base, "-f", "mov", "-discard:a", "all", "-i", str(media),
+                *base, "-f", "concat", "-safe", "1", "-auto_convert", "0", "-discard:v", "all", "-i",
+                str(self.audio_playlist)], "1:a:0"
 
     def close(self):
         terminate(self.tx)
         terminate(self.rx)
         for reader in self.send_readers:
             reader.join(timeout=0.25)
+        if self.audio_playlist is not None:
+            self.audio_playlist.unlink(missing_ok=True)
 
 
 def transition(c, row, state, reason="", delay=0):

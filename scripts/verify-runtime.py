@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -281,6 +282,61 @@ def verify_finish_state():
     print("PASS clean ending, RTMP close timeout, midstream timeout, missing byte count and redacted diagnostics", flush=True)
 
 
+def verify_audio_overrun_loop():
+    import worker
+
+    media = ROOT / "audio-tail.mp4"
+    subprocess.run([FF, "-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=3",
+                    "-f", "lavfi", "-i", "sine=duration=0.2", "-af", "apad=whole_dur=27", "-map", "0:v:0",
+                    "-map", "1:a:0", "-c:v", "libx264", "-g", "30", "-bf", "0", "-c:a", "aac", str(media)],
+                   check=True, timeout=20)
+    digest = hashlib.sha256(media.read_bytes()).hexdigest()
+    for looping in (False, True):
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        url = f"rtmp://127.0.0.1:{port}/test/output"
+        capture = ROOT / ("tail-loop.flv" if looping else "tail-once.flv")
+        receiver = subprocess.Popen([FF, "-nostdin", "-v", "error", "-listen", "1", "-i", url, "-c", "copy",
+                                     "-f", "flv", str(capture)], stderr=subprocess.DEVNULL)
+        run = worker.Run()
+        try:
+            time.sleep(.6)
+            run.start(dict(digest=media.name, destination=url, loop=looping))
+            if looping:
+                deadline = time.monotonic() + 12
+                while run.sample[0] < 7 and run.tx.poll() is None and time.monotonic() < deadline:
+                    time.sleep(.15)
+                assert run.sample[0] >= 7 and run.tx.poll() is None, list(run.diagnostics)
+            else:
+                assert run.tx.wait(timeout=8) == 0, list(run.diagnostics)
+            run.close()
+            receiver.wait(timeout=10)
+            packets = json.loads(subprocess.check_output([os.environ.get("FFPROBE_PATH", "ffprobe"), "-v", "error",
+                "-show_packets", "-show_entries", "packet=stream_index,pts_time", "-of", "json", str(capture)], timeout=10))["packets"]
+            video = [float(packet["pts_time"]) for packet in packets if packet["stream_index"] == 0]
+            audio = [float(packet["pts_time"]) for packet in packets if packet["stream_index"] == 1]
+            assert max(b-a for a,b in zip(video,video[1:])) < .09, video[-5:]
+            if looping:
+                assert video[-1] > 6 and abs(video[-1] - audio[-1]) < .2, (video[-1], audio[-1])
+                pcm = subprocess.check_output([FF, "-nostdin", "-v", "error", "-i", str(capture), "-map", "0:a:0",
+                                               "-ar", "4000", "-ac", "1", "-f", "s16le", "pipe:1"], timeout=10)
+                samples = [value for (value,) in struct.iter_unpack("<h", pcm)]
+                for cycle in (0, 3, 6):
+                    start = cycle * 4000
+                    assert max(abs(sample) for sample in samples[start:start+1200]) > 1000, cycle
+            else:
+                assert 2.9 <= video[-1] < 3.15 and 2.9 <= audio[-1] < 3.15, (video[-1], audio[-1])
+            assert not list(ROOT.glob(".streamgo-audio-*.ffconcat"))
+        finally:
+            run.close()
+            if receiver.poll() is None:
+                receiver.terminate()
+                receiver.wait(timeout=10)
+    assert hashlib.sha256(media.read_bytes()).hexdigest() == digest
+    print("PASS a long audio tail cannot interrupt the RTMP video loop or extend single playback", flush=True)
+
+
 try:
     assert api.get("/v1/snapshot", headers=headers).status_code == 401
     headers["Authorization"] = post("login", username="sbadmin", password=password)["token"]
@@ -361,6 +417,7 @@ try:
     shutdown()
     proc = None
     verify_finish_state()
+    verify_audio_overrun_loop()
 finally:
     if proc and proc.poll() is None:
         shutdown()
