@@ -232,6 +232,9 @@ def verify_finish_state():
     first = progress.sample
     progress.read(SimpleNamespace(stdout=["out_time_us=2000000", "total_size=N/A", "progress=continue"]), False)
     assert progress.sample == first
+    progress.read(SimpleNamespace(stdout=["out_time_us=2000000", "total_size=16352", "progress=continue",
+                                          "out_time_us=2000000", "total_size=38075", "progress=continue"]), False)
+    assert progress.sample[:2] == (2, 38075) and progress.sample[2] > first[2]
     asset = next(entry["id"] for entry in state()["assets"] if entry["name"] == "试播测试图.mp4")
     for outcome in ("done", "tail_timeout", "midstream_timeout", "connect_timeout"):
         post("job", name=outcome, asset=asset, target="1")
