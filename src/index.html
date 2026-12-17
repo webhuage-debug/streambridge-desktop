@@ -55,7 +55,11 @@
           <div class="key-field"><span>私钥文件</span><div class="actions"><button type="button" id="choose-key">选择私钥</button><small id="key-name">未选择</small></div></div>
           <label>私钥口令（可选）<input name="passphrase" type="password" autocomplete="new-password" maxlength="4096"></label>
         </div>
-        <div class="actions"><button type="submit" class="primary" id="connect-now">连接并检查</button><span class="muted">通过内置 SSH 连接，无需另开终端。</span></div>
+        <div class="actions">
+          <button type="submit" class="primary" id="connect-now">连接并检查</button>
+          <span class="muted" id="vps-recommendation">还没有 VPS？<button type="button" class="text-link" id="open-vps-recommendations">查看 VPS 推荐<span aria-hidden="true"> ↗</span></button> <small>推广</small></span>
+        </div>
+        <p class="muted">通过内置 SSH 连接，无需另开终端。</p>
       </form>
     </section>
     <section id="trust-panel" class="panel" hidden>

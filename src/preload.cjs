@@ -4,6 +4,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('streamBridge', {
   appVersion: () => ipcRenderer.invoke('streambridge:app-version'),
+  openVpsRecommendations: () => ipcRenderer.invoke('streambridge:open-vps-recommendations'),
   preferences: value => ipcRenderer.invoke('streambridge:preferences', value),
   closePreference: value => ipcRenderer.invoke('streambridge:close-preference', value),
   chooseClose: value => ipcRenderer.invoke('streambridge:close-choice', value),

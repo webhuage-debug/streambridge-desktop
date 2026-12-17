@@ -128,6 +128,7 @@ async function withBackend(fn, restoring = false) {
 
 function registerHandlers() {
   handler('app-version', () => app.getVersion());
+  handler('open-vps-recommendations', () => shell.openExternal('https://ywnode.com/vps/'));
   handler('client-logs', () => clientLog.snapshot());
   handler('close-preference', value => value === undefined ? closePreference : saveClosePreference(value));
   handler('close-choice', input => {

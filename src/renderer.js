@@ -126,6 +126,8 @@ function render() {
     button.disabled = busy || !ready || button.dataset.blocked === 'true' || (button.dataset.control === 'start' && !usable);
   }
   $('connection-panel').hidden = mode !== 'connect';
+  $('vps-recommendation').hidden = service !== 'new';
+  $('open-vps-recommendations').disabled = busy;
   $('trust-panel').hidden = mode !== 'trust';
   $('login-panel').hidden = mode !== 'login';
   $('dashboard').hidden = mode !== 'dashboard' && !(mode === 'connect' && lastSnapshot);
@@ -289,6 +291,7 @@ $('choose-key').addEventListener('click', () => run(async () => {
   const name = await result(api.chooseKey());
   if (name) $('key-name').textContent = name;
 }));
+$('open-vps-recommendations').onclick = () => run(() => result(api.openVpsRecommendations()));
 connectionForm.addEventListener('submit', event => {
   event.preventDefault();
   const input = Object.fromEntries(new FormData(connectionForm));
