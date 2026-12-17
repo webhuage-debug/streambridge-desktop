@@ -96,3 +96,49 @@ test('uses a verified Windows delta when the cached installer matches and otherw
   assert.deepEqual(downloads.slice(1), [asset.delta.name, asset.name]);
   assert(phases.includes('fallback'));
 });
+
+test('retries an interrupted public download with the alternate downloader and cleans up the incomplete file', async t => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'streambridge-test-retry-'));
+  t.after(() => fs.rm(temp, { recursive: true, force: true }));
+  const payload = Buffer.from('verified installer');
+  const asset = { tag: 'v1.0.9', name: 'StreamGo-1.0.9-win-x64.exe', size: payload.length,
+    sha256: createHash('sha256').update(payload).digest('hex') };
+  const url = 'https://github.com/webhuage-debug/streambridge-desktop/releases/download/v1.0.9/' + asset.name;
+  let interrupt;
+  const request = t.mock.method(global, 'fetch', async () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(payload.subarray(0, 5));
+      interrupt = () => controller.error(new Error('Connection reset'));
+    },
+  })));
+  const retryFetch = t.mock.fn(async () => new Response(payload));
+  const phases = [];
+  const saved = await downloadUpdate(asset, temp, event => {
+    phases.push(event.phase);
+    if (event.received === 5) interrupt();
+  }, new AbortController().signal, null, retryFetch);
+  assert.equal(request.mock.callCount(), 1);
+  assert.equal(retryFetch.mock.callCount(), 1);
+  const [retryUrl, options] = retryFetch.mock.calls[0].arguments;
+  assert.equal(retryUrl, url);
+  assert.equal(options.cache, 'no-store');
+  assert.equal(options.credentials, 'omit');
+  assert.deepEqual(phases, ['downloading', 'retrying', 'verifying']);
+  assert.deepEqual(await fs.readFile(saved.file), payload);
+  assert.deepEqual(await fs.readdir(temp), [path.basename(saved.directory)]);
+});
+
+test('does not retry a missing public asset or a complete installer with the wrong hash', async t => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'streambridge-test-download-failure-'));
+  t.after(() => fs.rm(temp, { recursive: true, force: true }));
+  const asset = { tag: 'v1.0.9', name: 'StreamGo-1.0.9-win-x64.exe', size: 3,
+    sha256: createHash('sha256').update('abc').digest('hex') };
+  const replies = [new Response(null, { status: 404 }), new Response('bad')];
+  t.mock.method(global, 'fetch', async () => replies.shift());
+  const retryFetch = t.mock.fn();
+  const download = () => downloadUpdate(asset, temp, () => {}, new AbortController().signal, null, retryFetch);
+  await assert.rejects(download, { code: 'UPDATE_DOWNLOAD_HTTP', status: 404 });
+  await assert.rejects(download, { code: 'UPDATE_DOWNLOAD_VERIFY' });
+  assert.equal(retryFetch.mock.callCount(), 0);
+  assert.deepEqual(await fs.readdir(temp), []);
+});

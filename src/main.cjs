@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, safeStorage, session, shell, Tray } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, safeStorage, session, shell, Tray } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -9,7 +9,7 @@ const { spawn } = require('node:child_process');
 const { Connection } = require('./connection.cjs');
 const { extensions } = require('./workspace.cjs');
 const { deployment } = require('./managed.cjs');
-const { checkLatest, downloadUpdate } = require('./updates.cjs');
+const { checkLatest, downloadUpdate, releases } = require('./updates.cjs');
 const { installerHash } = require('./update-delta.cjs');
 const { SavedLogin, profileId } = require('./saved-login.cjs');
 const { ClientLog, reason, uploadDetail } = require('./client-log.cjs');
@@ -203,6 +203,10 @@ function registerHandlers() {
   let updateRequest;
   let availableUpdate;
   let downloadedUpdate;
+  handler('open-update-releases', async () => {
+    try { await shell.openExternal(`${releases}/latest`); }
+    catch { throw new Error('无法打开 GitHub 下载页，请检查默认浏览器。'); }
+  });
   handler('check-update', () => {
     if (!updateRequest) {
       updateRequest = checkLatest(app.getVersion()).then(({ asset, ...info }) => {
@@ -226,7 +230,7 @@ function registerHandlers() {
         path.join(local, 'streambridge-desktop-updater', 'installer.exe') : null;
       const saved = await downloadUpdate(asset, folder, progress => {
         if (!window.isDestroyed()) window.webContents.send('streambridge:update-progress', progress);
-      }, updateDownload.signal, cachedInstaller);
+      }, updateDownload.signal, cachedInstaller, (url, options) => net.fetch(url, options));
       if (downloadedUpdate && process.platform !== 'linux') {
         await fs.rm(downloadedUpdate.directory, { recursive: true, force: true }).catch(() => {});
       }

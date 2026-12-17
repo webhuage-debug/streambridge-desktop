@@ -966,6 +966,7 @@ api.onUpdateProgress(({ phase, percent, received, total, speed, delta }) => {
   if (!updateBusy) return;
   showUpdateProgress(percent, received, total, speed);
   if (phase === 'fallback') updateStatus.textContent = '差分更新无法应用，正在下载完整安装包…';
+  else if (phase === 'retrying') updateStatus.textContent = '下载连接异常，正在自动重试…';
   else if (phase === 'rebuilding') updateStatus.textContent = '差分包已下载，正在合成并校验安装包…';
   else if (phase === 'verifying') updateStatus.textContent = delta ? '正在校验差分包…' : '下载完成，正在校验安装包…';
   else if (delta) updateStatus.textContent = '正在下载 ' + releaseTag + ' 的差分包…';
@@ -1010,6 +1011,10 @@ updateButton.onclick = async () => {
 };
 
 checkUpdateButton.onclick = checkUpdate;
+$('open-update-releases').onclick = async () => {
+  try { await result(api.openUpdateReleases()); }
+  catch (error) { updateStatus.textContent = error.message; }
+};
 function activity(text) {
   $('activity').textContent = text;
   $('activity').hidden = !text;

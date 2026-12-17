@@ -111,11 +111,35 @@ async function checkLatest(current) {
   return { status: 'unavailable', current, message: '暂时无法检查更新，请稍后重试。' };
 }
 
-async function publicDownload(asset, signal) {
+function downloadError(code, message, details) {
+  return Object.assign(new Error(message), { code, ...details });
+}
+
+function networkError() {
+  return downloadError('UPDATE_DOWNLOAD_NETWORK', '下载连接已中断。请重试，或打开 GitHub 下载页。', { retryable: true });
+}
+
+async function* publicDownload(asset, signal, request) {
   const url = `${releases}/download/${asset.tag}/${asset.name}`;
-  const response = await fetch(url, { signal });
-  if (!response.ok || !response.body) throw new Error('Download failed');
-  return response.body;
+  let response;
+  try {
+    response = await request(url, { signal, cache: 'no-store', credentials: 'omit' });
+  } catch {
+    throw networkError();
+  }
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    const { status } = response;
+    throw downloadError('UPDATE_DOWNLOAD_HTTP', `GitHub 下载返回 HTTP ${status}。请重试，或打开 GitHub 下载页。`, {
+      status, retryable: status === 408 || status >= 500 || (response.redirected && status === 403),
+    });
+  }
+  if (!response.body) throw networkError();
+  try {
+    yield* response.body;
+  } catch {
+    throw networkError();
+  }
 }
 
 function privateDownload(asset, signal) {
@@ -138,7 +162,7 @@ async function writeVerifiedPackage(source, destination, asset, onProgress, sign
   const meter = new Transform({
     transform(chunk, _encoding, callback) {
       received += chunk.length;
-      if (received > asset.size) return callback(new Error('安装包大小与发布记录不符，请重新下载。'));
+      if (received > asset.size) return callback(downloadError('UPDATE_DOWNLOAD_VERIFY', '安装包大小与发布记录不符，请重新下载。'));
       hash.update(chunk);
       onChunk?.();
       const percent = Math.floor(100 * received / asset.size);
@@ -154,23 +178,27 @@ async function writeVerifiedPackage(source, destination, asset, onProgress, sign
     },
   });
   await pipeline(source, meter, createWriteStream(destination, { flags: 'wx', mode: 0o600 }), { signal });
-  if (received !== asset.size || hash.digest('hex') !== asset.sha256) {
-    throw new Error('安装包校验失败，请重新下载。');
+  if (received < asset.size) {
+    throw downloadError('UPDATE_DOWNLOAD_INCOMPLETE', '安装包校验失败，下载的数据不完整。请重试，或打开 GitHub 下载页。', { retryable: true });
+  }
+  if (hash.digest('hex') !== asset.sha256) {
+    throw downloadError('UPDATE_DOWNLOAD_VERIFY', '安装包校验失败，请重新下载。');
   }
 }
 
-async function downloadFile(asset, temp, onProgress, abortSignal) {
+async function downloadAttempt(asset, temp, onProgress, abortSignal, request) {
   const stalled = new AbortController();
   const signal = AbortSignal.any([abortSignal, stalled.signal]);
-  const directory = await mkdtemp(path.join(temp, 'streambridge-update-'));
-  const file = path.join(directory, asset.name);
-  const partial = file + '.part';
+  let directory;
   let child;
   let transfer;
   const timeout = setTimeout(() => stalled.abort(), 120000);
   try {
+    directory = await mkdtemp(path.join(temp, 'streambridge-update-'));
+    const file = path.join(directory, asset.name);
+    const partial = file + '.part';
     if (asset.cli) child = privateDownload(asset, signal);
-    const stream = child ? child.stream : await publicDownload(asset, signal);
+    const stream = child ? child.stream : publicDownload(asset, signal, request);
     transfer = writeVerifiedPackage(stream, partial, asset, onProgress, signal, () => timeout.refresh());
     await Promise.all([transfer, child?.completed]);
     await rename(partial, file);
@@ -179,20 +207,41 @@ async function downloadFile(asset, temp, onProgress, abortSignal) {
   } catch (error) {
     child?.stop();
     await Promise.allSettled([transfer, child?.completed]);
-    await rm(directory, { recursive: true, force: true }).catch(() => {});
-    if (stalled.signal.aborted) throw new Error('下载已有两分钟未收到数据，请检查网络后重试。');
-    throw new Error(error.message === '安装包校验失败，请重新下载。' || error.message === '安装包大小与发布记录不符，请重新下载。' ?
-      error.message : '安装包下载失败。请检查网络、GitHub 权限和本机磁盘空间后重试。');
+    if (directory) await rm(directory, { recursive: true, force: true }).catch(() => {});
+    abortSignal.throwIfAborted();
+    if (stalled.signal.aborted) {
+      throw downloadError('UPDATE_DOWNLOAD_TIMEOUT', '下载已有两分钟未收到数据。请重试，或打开 GitHub 下载页。', { retryable: true });
+    }
+    if (error.code?.startsWith('UPDATE_DOWNLOAD_')) throw error;
+    if (error.code === 'ENOSPC') {
+      throw downloadError('UPDATE_DOWNLOAD_DISK', '磁盘空间不足。请释放空间后重试。');
+    }
+    if (error.code === 'EACCES' || error.code === 'EPERM') {
+      throw downloadError('UPDATE_DOWNLOAD_DISK', '无法写入安装包。请检查本机下载目录的权限，或打开 GitHub 下载页。');
+    }
+    throw downloadError('UPDATE_DOWNLOAD_FAILED', '安装包下载失败。请重试，或打开 GitHub 下载页。');
   } finally {
     clearTimeout(timeout);
   }
 }
 
-async function downloadUpdate(asset, temp, onProgress, signal, cachedInstaller) {
+async function downloadFile(asset, temp, onProgress, signal, retryFetch) {
+  signal.throwIfAborted();
+  try {
+    return await downloadAttempt(asset, temp, onProgress, signal, fetch);
+  } catch (error) {
+    if (asset.cli || !error.retryable) throw error;
+    signal.throwIfAborted();
+    onProgress({ phase: 'retrying', percent: 0, received: 0, total: asset.size });
+    return downloadAttempt(asset, temp, onProgress, signal, retryFetch ?? fetch);
+  }
+}
+
+async function downloadUpdate(asset, temp, onProgress, signal, cachedInstaller, retryFetch) {
   if (asset.delta && cachedInstaller && await access(cachedInstaller).then(() => true, () => false)) {
     let delta;
     try {
-      delta = await downloadFile(asset.delta, temp, progress => onProgress({ ...progress, delta: true }), signal);
+      delta = await downloadFile(asset.delta, temp, progress => onProgress({ ...progress, delta: true }), signal, retryFetch);
       onProgress({ phase: 'rebuilding', percent: 100, received: asset.delta.size, total: asset.delta.size, delta: true });
       const file = path.join(delta.directory, asset.name);
       await writeVerifiedPackage(rebuildInstaller(cachedInstaller, delta.file, asset.size, signal), file, asset, () => {}, signal);
@@ -204,7 +253,7 @@ async function downloadUpdate(asset, temp, onProgress, signal, cachedInstaller) 
       onProgress({ phase: 'fallback', percent: 0, received: 0, total: asset.size });
     }
   }
-  return downloadFile(asset, temp, onProgress, signal);
+  return downloadFile(asset, temp, onProgress, signal, retryFetch);
 }
 
-module.exports = { checkLatest, downloadUpdate, toUpdateInfo, updateAsset, writeVerifiedPackage };
+module.exports = { checkLatest, downloadUpdate, releases, toUpdateInfo, updateAsset, writeVerifiedPackage };

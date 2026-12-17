@@ -15,11 +15,15 @@ const reasons = {
   MEDIA_TIMEOUT: 'VPS 转码超时', MEDIA_SAVE: 'VPS 无法保存素材', MEDIA_BUSY: 'VPS 正在处理另一份素材',
   MEDIA_START: 'VPS 无法启动转码', MEDIA_CLIENT: '当前客户端版本不支持此素材',
   LOGIN_REQUIRED: '后台登录已过期', MANUAL: '手动断开 SSH', EXIT: '退出桌面应用',
+  UPDATE_DOWNLOAD_NETWORK: '安装包下载连接中断', UPDATE_DOWNLOAD_TIMEOUT: '安装包下载长时间无数据',
+  UPDATE_DOWNLOAD_INCOMPLETE: '安装包下载数据不完整', UPDATE_DOWNLOAD_VERIFY: '安装包未通过校验',
+  UPDATE_DOWNLOAD_DISK: '本机磁盘空间不足或无法写入', UPDATE_DOWNLOAD_FAILED: '安装包下载或保存失败',
 };
 
 function reason(error) {
   if (!error) return '';
   if (Object.hasOwn(reasons, error.code)) return `${reasons[error.code]}（${error.code}）`;
+  if (error.code === 'UPDATE_DOWNLOAD_HTTP') return `GitHub 下载返回 HTTP ${error.status}`;
   if (Number.isInteger(error.status) && error.status >= 400 && error.status <= 599) return `后台返回 HTTP ${error.status}`;
   return '操作未再提供可记录的故障原因';
 }
