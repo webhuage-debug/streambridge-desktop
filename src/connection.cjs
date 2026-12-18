@@ -147,45 +147,49 @@ class Connection {
         previous?.client.destroy();
         return response;
       }
-      if (result.kind === 'changed') {
+      if (result.kind === 'changed' && savedFingerprint) {
         return { ...result, expected: known.fingerprint };
       }
       const challenge = randomUUID();
       this.pending = {
-        challenge, settings, credential, fingerprint: result.fingerprint,
+        challenge, settings, credential, fingerprint: result.fingerprint, previous: known?.fingerprint,
         timer: setTimeout(() => this.clearChallenge(), 120000).unref()
       };
-      return { ...result, challenge };
+      return { ...result, challenge, expected: known?.fingerprint, host: settings.host, port: settings.port };
     } finally {
       this.busy = false;
     }
   }
 
-  async trust(challenge) {
+  async trust(challenge, verifiedFingerprint) {
     if (this.busy || this.backend || !this.pending || this.pending.challenge !== challenge) {
       throw new Error('主机确认已失效，请重新连接。');
     }
-    const { settings, credential, fingerprint: expected } = this.pending;
+    const { settings, credential, fingerprint: expected, previous } = this.pending;
+    if (previous && (typeof verifiedFingerprint !== 'string' || verifiedFingerprint.trim() !== expected)) {
+      throw new Error('请粘贴从服务商控制台核实的完整 SHA256 指纹。');
+    }
     this.clearChallenge();
     this.busy = true;
     try {
       const entries = await this.trustedHosts();
       const known = entries.find(entry => entry.host === settings.host && entry.port === settings.port);
-      if (known && known.fingerprint !== expected) return { kind: 'changed', fingerprint: expected, expected: known.fingerprint };
+      if (known?.fingerprint !== previous) throw new Error('本机的信任记录已变化，请重新连接。');
       const result = await dial(settings, credential, expected);
       if (result.kind !== 'ready') return { ...result, expected };
       try {
-        if (!known) {
+        if (known) known.fingerprint = expected;
+        else {
           entries.push({ host: settings.host, port: settings.port, fingerprint: expected });
-          const temporary = this.trustFile + '.new';
-          await fs.writeFile(temporary, JSON.stringify(entries, null, 2), { mode: 0o600 });
-          await fs.rename(temporary, this.trustFile);
         }
+        const temporary = this.trustFile + '.new';
+        await fs.writeFile(temporary, JSON.stringify(entries, null, 2), { mode: 0o600 });
+        await fs.rename(temporary, this.trustFile);
       } catch {
         result.client.destroy();
         throw new Error('无法保存已信任的主机记录。');
       }
-      return this.activate(result.client, settings, expected);
+      return { ...this.activate(result.client, settings, expected), replacedHost: Boolean(previous) };
     } finally {
       this.busy = false;
     }

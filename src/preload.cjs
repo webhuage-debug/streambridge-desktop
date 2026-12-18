@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('streamBridge', {
   appVersion: () => ipcRenderer.invoke('streambridge:app-version'),
   openVpsRecommendations: () => ipcRenderer.invoke('streambridge:open-vps-recommendations'),
   preferences: value => ipcRenderer.invoke('streambridge:preferences', value),
+  resetLocalData: () => ipcRenderer.invoke('streambridge:reset-local-data', true),
   closePreference: value => ipcRenderer.invoke('streambridge:close-preference', value),
   chooseClose: value => ipcRenderer.invoke('streambridge:close-choice', value),
   onCloseOptions(callback) {
@@ -36,7 +37,7 @@ contextBridge.exposeInMainWorld('streamBridge', {
   },
   chooseKey: () => ipcRenderer.invoke('streambridge:choose-key'),
   connect: input => ipcRenderer.invoke('streambridge:connect', input),
-  trust: challenge => ipcRenderer.invoke('streambridge:trust', challenge),
+  trust: input => ipcRenderer.invoke('streambridge:trust', input),
   cancelTrust: () => ipcRenderer.invoke('streambridge:cancel-trust'),
   login: input => ipcRenderer.invoke('streambridge:login', input),
   health: () => ipcRenderer.invoke('streambridge:health'),

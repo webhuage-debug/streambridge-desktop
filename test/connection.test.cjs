@@ -99,7 +99,7 @@ test('switches between trusted VPS connections and keeps the current connection 
   assert.deepEqual(disconnected, []);
 });
 
-test('SSH opens the panel only after trust, synchronizes authenticated data, and rejects a changed key', { timeout: 20000 }, async () => {
+test('SSH verifies new and replaced host keys before sending credentials', { timeout: 30000 }, async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'streambridge-fixture-'));
   const trusted = path.join(directory, 'trusted.json');
   const connection = new Connection(trusted, () => {});
@@ -173,6 +173,32 @@ test('SSH opens the panel only after trust, synchronizes authenticated data, and
     assert.equal(changed.kind, 'changed');
     assert.equal(changed.expected, first.fingerprint);
     assert.equal(passwordAttempts, 2);
+    await assert.rejects(connection.trust(changed.challenge), /完整 SHA256 指纹/);
+    await assert.rejects(connection.trust(changed.challenge, first.fingerprint), /完整 SHA256 指纹/);
+    assert.equal(passwordAttempts, 2);
+    const other = { host: 'other.example', port: 22, fingerprint: 'SHA256:' + 'A'.repeat(43) };
+    const original = JSON.parse(await fs.readFile(trusted, 'utf8'))[0];
+    await fs.writeFile(trusted, JSON.stringify([original, other]));
+    assert.equal((await connection.connect(settings, credential, first.fingerprint)).challenge, undefined);
+    await assert.rejects(connection.trust(changed.challenge, changed.fingerprint), /确认已失效/);
+    const wrongPassword = await connection.connect(settings, { password: 'wrong' });
+    await assert.rejects(connection.trust(wrongPassword.challenge, wrongPassword.fingerprint), /SSH 登录失败/);
+    assert.deepEqual(JSON.parse(await fs.readFile(trusted, 'utf8')), [original, other]);
+    const verified = await connection.connect(settings, credential);
+    await ssh.shutdown();
+    ssh = localSsh(panelPort, () => passwordAttempts++);
+    await listen(ssh.server, port);
+    assert.equal((await connection.trust(verified.challenge, verified.fingerprint)).kind, 'changed');
+    assert.equal(passwordAttempts, 3);
+    assert.deepEqual(JSON.parse(await fs.readFile(trusted, 'utf8')), [original, other]);
+    const replacement = await connection.connect(settings, credential);
+    assert.deepEqual(await connection.trust(replacement.challenge, replacement.fingerprint), { kind: 'connected', replacedHost: true });
+    assert.deepEqual(JSON.parse(await fs.readFile(trusted, 'utf8')), [{ ...original, fingerprint: replacement.fingerprint }, other]);
+    connection.disconnect();
+    assert.equal((await connection.connect(settings, credential, first.fingerprint)).kind, 'changed');
+    assert.equal(passwordAttempts, 4);
+    assert.equal((await connection.connect(settings, credential)).kind, 'connected');
+    assert.equal(passwordAttempts, 5);
     assert(!String(await fs.readFile(trusted)).includes('fixture-ssh'));
   } finally {
     connection.disconnect();

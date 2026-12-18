@@ -166,6 +166,7 @@ function render() {
 
 async function run(operation) {
   if (busy) return;
+  $('reset-local-data').disabled = busy || uploading || updateBusy;
   busy = true;
   render();
   message();
@@ -188,22 +189,32 @@ async function result(reply) {
 
 async function changeConnection(response) {
   navigate('home');
-  if (response.kind === 'untrusted') {
+  if (response.challenge && ['untrusted', 'changed'].includes(response.kind)) {
+    const changed = response.kind === 'changed';
     challenge = response.challenge;
     $('fingerprint').textContent = response.fingerprint;
     mode = 'trust';
     return;
   }
   if (response.kind === 'changed') {
+    $('trust-heading').textContent = changed ? 'VPS 主机指纹已变化' : '首次连接这台 VPS';
+    $('trust-host').textContent = response.host + ' · SSH 端口 ' + response.port;
+    $('previous-host-key').hidden = $('verify-host-key').hidden = !changed;
+    $('previous-fingerprint').textContent = response.expected || '';
     mode = 'connect';
-    throw new Error('主机指纹已变化，连接已终止。已信任 ' + response.expected + '，本次收到 ' + response.fingerprint + '。请先向服务商核实。');
+    const verified = $('verified-fingerprint');
+    verified.value = '';
+    verified.disabled = !changed;
+    verified.required = changed;
+    $('trust').textContent = changed ? '更新指纹并连接' : '确认指纹并连接';
+    throw new Error('核验期间收到另一枚主机指纹。请重新连接，并在服务商控制台核实。');
   }
   lastSnapshot = null;
   connectionGeneration++;
   connected = true;
   activeVps = response.vpsId || '';
   totp = false;
-  if (service === 'new') await inspect();
+  if (service === 'new' || (service === 'managed' && response.replacedHost)) await inspect();
   else loginScreen();
 }
 
@@ -299,16 +310,25 @@ connectionForm.addEventListener('submit', event => {
   connectionForm.elements.passphrase.value = '';
   run(async () => changeConnection(await result(api.connect(input))));
 });
-$('trust').addEventListener('click', () => run(async () => {
-  try {
-    await changeConnection(await result(api.trust(challenge)));
-  } catch (error) {
-    if (!connected) mode = 'connect';
-    throw error;
-  } finally {
-    challenge = null;
-  }
-}));
+$('trust-form').addEventListener('submit', event => {
+  event.preventDefault();
+  run(async () => {
+    const verified = $('verified-fingerprint');
+    const verifiedFingerprint = verified.disabled ? undefined : verified.value.trim();
+    if (!verified.disabled && verifiedFingerprint !== $('fingerprint').textContent) {
+      throw new Error('填写的指纹与本次收到的指纹不匹配，请重新核对服务商控制台。');
+    }
+    try {
+      await changeConnection(await result(api.trust({ challenge, verifiedFingerprint })));
+    } catch (error) {
+      if (!connected) mode = 'connect';
+      throw error;
+    } finally {
+      challenge = null;
+      verified.value = '';
+    }
+  });
+});
 $('cancel-trust').addEventListener('click', () => run(async () => {
   await result(api.cancelTrust());
   challenge = null;
@@ -317,6 +337,7 @@ $('cancel-trust').addEventListener('click', () => run(async () => {
 $('managed-code').ontoggle = () => {
   const field = loginForm.elements.code;
   field.disabled = !managed() || !$('managed-code').open;
+  $('verified-fingerprint').value = '';
   if (field.disabled) field.value = '';
 };
 loginForm.elements.remember.onchange = render;
@@ -487,6 +508,17 @@ $('vps-new').onclick = () => run(async () => {
   await result(api.disconnect());
   disconnected(false);
   connectionForm.reset();
+$('reset-local-data').onclick = () => confirmAction('重置本机数据？',
+  '这将断开 SSH，并清除所有已保存的 VPS 登录、主机指纹、桌面偏好和本机日志。VPS 上的素材和任务会保留，正在推流的任务会继续运行。',
+  '清除本机数据', true, async () => {
+    const reset = await result(api.resetLocalData());
+    if (reset.complete) return;
+    disconnected(false);
+    connectionForm.reset();
+    setService('new');
+    await refreshSavedVps();
+    throw new Error('部分本机数据无法清除。请关闭其他正在使用这些文件的程序，再尝试重置。');
+  });
   setService('new');
   connectionForm.elements.host.focus();
 });
@@ -1060,6 +1092,7 @@ async function inspect() {
     const lines = [
       connectionForm.elements.host.value + ' · ' + info.system + ' · ' + info.cpus + ' 核',
       '可用内存 ' + info.memory + ' MiB · 可用磁盘 ' + (info.free/1024).toFixed(1) + ' GiB',
+  $('skip-plan').hidden = true;
       info.install ? '需从官方软件源安装 Docker Engine、Compose 及相关组件。' : '复用 Docker ' + info.engine,
       (info.upgrade ? '升级管理服务以启用新版客户端功能，随后需重新登录。' :
         info.existing ? '检查并启动已有实例，保留账号和数据。' : '新建独立后台与推流服务。') + '目录 ' + info.path,

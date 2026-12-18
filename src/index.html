@@ -63,10 +63,23 @@
       </form>
     </section>
     <section id="trust-panel" class="panel" hidden>
-      <h2>首次连接这台 VPS</h2>
+      <h2 id="trust-heading">首次连接这台 VPS</h2>
+      <p id="trust-host" class="muted"></p>
       <p>从服务商控制台或其他可信来源核对主机指纹，确认后继续登录。</p>
+      <div id="previous-host-key" hidden><p>本机之前信任的指纹</p><code id="previous-fingerprint"></code></div>
+      <p id="current-fingerprint-label">本次收到的指纹</p>
       <code id="fingerprint"></code>
-      <div class="actions"><button type="button" id="trust" class="primary">确认指纹并连接</button><button type="button" id="cancel-trust">取消</button></div>
+      <form id="trust-form">
+        <div id="verify-host-key" hidden>
+          <p>重装 VPS 后可能会生成新指纹。请从服务商控制台确认当前服务器的指纹。若变化原因不明，请取消连接。</p>
+          <details><summary>如何在服务商控制台查看指纹</summary>
+            <p>在服务商的网页终端或 VNC 里运行以下命令，找到与本次连接匹配的 SHA256 指纹。</p>
+            <code>for key in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$key"; done</code>
+          </details>
+          <label>已从控制台核实的指纹<input id="verified-fingerprint" maxlength="80" autocomplete="off" spellcheck="false" placeholder="SHA256:…" disabled></label>
+        </div>
+        <div class="actions"><button type="submit" id="trust" class="primary">确认指纹并连接</button><button type="button" id="cancel-trust">取消</button></div>
+      </form>
     </section>
     <section id="plan" class="panel" hidden>
       <h2>检查与部署</h2>
@@ -226,6 +239,11 @@
         <div class="update-transfer" id="update-transfer" hidden>
           <div class="update-ring" id="update-progress" role="progressbar" aria-label="更新下载进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
             <strong id="update-percent" aria-hidden="true">0%</strong>
+      <section class="panel">
+        <h2>本机数据</h2>
+        <p>清空这台电脑上的登录、主机信任记录、桌面偏好和操作日志，返回首次使用界面。</p>
+        <button type="button" id="reset-local-data" class="danger">重置本机数据</button>
+      </section>
           </div>
           <small id="update-bytes"></small>
         </div>

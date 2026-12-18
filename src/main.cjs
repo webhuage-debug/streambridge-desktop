@@ -32,6 +32,9 @@ let updateDownload;
 let startingInstaller = false;
 let clientLog;
 let exiting = false;
+let resettingLocalData = false;
+let activeRequests = 0;
+let savingClosePreference = false;
 const loggedOperations = {
   connect: 'SSH 连接失败', trust: 'SSH 主机校验失败', login: '后台登录失败',
   health: 'VPS 连接检测失败', deployment: 'VPS 部署或检查失败', snapshot: '后台同步失败',
@@ -47,11 +50,17 @@ function logUpload(backend, level, action, error) {
 
 async function saveClosePreference(preference) {
   if (!['ask', 'background', 'exit'].includes(preference)) throw new Error('请选择有效的关闭窗口方式。');
+  if (resettingLocalData || savingClosePreference) throw new Error('正在处理本机设置，请稍候。');
+  savingClosePreference = true;
   const file = path.join(app.getPath('userData'), 'close-preference');
-  await fs.writeFile(file + '.new', preference, { mode: 0o600 });
-  await fs.rename(file + '.new', file);
-  closePreference = preference;
-  return preference;
+  try {
+    await fs.writeFile(file + '.new', preference, { mode: 0o600 });
+    await fs.rename(file + '.new', file);
+    closePreference = preference;
+    return preference;
+  } finally {
+    savingClosePreference = false;
+  }
 }
 
 function requestCloseChoice(options) {
@@ -79,11 +88,16 @@ function handler(name, fn) {
       event.senderFrame.url !== pathToFileURL(page).href) {
       return { ok: false, message: '此页面无权访问连接功能。' };
     }
+    if (resettingLocalData) return { ok: false, message: '正在重置本机数据，请稍候。' };
+    const tracked = name !== 'check-update' && name !== 'reset-local-data';
+    if (tracked) activeRequests++;
     try {
       return { ok: true, result: await fn(payload) };
     } catch (error) {
       if (Object.hasOwn(loggedOperations, name)) clientLog.add('error', loggedOperations[name], reason(error));
       return { ok: false, message: error instanceof Error ? error.message : '操作失败。' };
+    } finally {
+      if (tracked) activeRequests--;
     }
   });
 }
@@ -138,6 +152,32 @@ function registerHandlers() {
   const prefs = path.join(app.getPath('userData'), 'preferences.json');
   const savedLogin = new SavedLogin(path.join(app.getPath('userData'), 'saved-login.bin'), safeStorage);
   let sshProfile;
+  handler('reset-local-data', async confirmed => {
+    if (confirmed !== true) throw new Error('请先确认重置本机数据。');
+    if (activeRequests || savingClosePreference || closeChoice || installingVps || updateDownload || startingInstaller ||
+        connection.backend?.uploading || exiting) throw new Error('请等当前操作结束后再重置。');
+    resettingLocalData = true;
+    try {
+      connection.disconnect();
+      sshProfile = null;
+      keyPath = null;
+      closePreference = 'ask';
+      await clientLog.pending;
+      const files = [prefs, path.join(app.getPath('userData'), 'close-preference'),
+        connection.trustFile, clientLog.file];
+      const results = await Promise.allSettled([
+        savedLogin.clear(),
+        ...files.flatMap(file => [file, file + '.new']).map(file => fs.rm(file, { force: true }))
+      ]);
+      clientLog.events = [];
+      const complete = results.every(result => result.status === 'fulfilled');
+      clientLog.unsaved = !complete;
+      if (complete) setImmediate(() => { if (!window.isDestroyed()) window.webContents.reload(); });
+      return { complete };
+    } finally {
+      resettingLocalData = false;
+    }
+  });
   handler('saved-vps', () => savedLogin.list());
   handler('forget-login', async id => {
     if (typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id)) throw new Error('请选择已保存的 VPS。');
@@ -157,7 +197,7 @@ function registerHandlers() {
       const credential = await sshCredential(profile.ssh);
       const response = await connection.connect(settings, credential, profile.fingerprint, Boolean(id));
       if (response.kind !== 'connected') {
-        return { kind: 'unavailable', ...details, message: '已保存的主机指纹无法核对。请核实服务器身份后手动连接。' };
+        return { kind: 'unavailable', ...details, message: '已保存的主机指纹无法核对。如果这台 VPS 已重置，请用当前的 SSH 登录信息手动连接，再核验新指纹。' };
       }
     } catch (error) {
       clientLog.add('warning', 'SSH 自动重连失败', reason(error));
@@ -379,11 +419,11 @@ function registerHandlers() {
     }
     const response = await connection.connect(input, await sshCredential(profile));
     if (response.kind === 'changed') clientLog.add('warning', 'SSH 主机指纹与已保存记录不一致');
-    sshProfile = ['connected', 'untrusted'].includes(response.kind) ? profile : null;
+    sshProfile = response.kind === 'connected' || response.challenge ? profile : null;
     return response.kind === 'connected' ? { ...response, vpsId: profileId(connection.backend.settings) } : response;
   });
-  handler('trust', async id => {
-    const response = await connection.trust(id);
+  handler('trust', async input => {
+    const response = await connection.trust(input?.challenge, input?.verifiedFingerprint);
     return response.kind === 'connected' ? { ...response, vpsId: profileId(connection.backend.settings) } : response;
   });
   handler('cancel-trust', () => {
@@ -515,6 +555,10 @@ app.whenReady().then(async () => {
 });
 
 app.on('before-quit', event => {
+  if (resettingLocalData) {
+    event.preventDefault();
+    return;
+  }
   updateDownload?.abort();
   if (exiting || !clientLog) return;
   event.preventDefault();
