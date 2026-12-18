@@ -1,14 +1,14 @@
 {
   "name": "streambridge-desktop",
   "productName": "StreamGo 即刻推流",
-  "version": "1.0.10",
+  "version": "1.0.11",
   "private": true,
   "description": "StreamGo desktop client for VPS live streaming",
   "author": "StreamGo contributors",
   "main": "src/main.cjs",
   "scripts": {
     "start": "electron .",
-    "test": "node --test",
+    "test": "node --check src/renderer.js && node --test",
     "package": "electron-builder --publish never"
   },
   "dependencies": {

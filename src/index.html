@@ -232,6 +232,11 @@
         <h2>已保存的 VPS</h2>
         <div id="saved-vps-list"></div>
       </section>
+      <section class="panel">
+        <h2>本机数据</h2>
+        <p>清空这台电脑上的登录、主机信任记录、桌面偏好和操作日志，返回首次使用界面。</p>
+        <button type="button" id="reset-local-data" class="danger">重置本机数据</button>
+      </section>
       <section class="panel" aria-labelledby="update-title">
         <div class="syncbar"><h2 id="update-title">关于与更新</h2><span id="update-version" class="badge" hidden></span></div>
         <p id="update-status" role="status">正在准备检查更新…</p>
@@ -239,11 +244,6 @@
         <div class="update-transfer" id="update-transfer" hidden>
           <div class="update-ring" id="update-progress" role="progressbar" aria-label="更新下载进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
             <strong id="update-percent" aria-hidden="true">0%</strong>
-      <section class="panel">
-        <h2>本机数据</h2>
-        <p>清空这台电脑上的登录、主机信任记录、桌面偏好和操作日志，返回首次使用界面。</p>
-        <button type="button" id="reset-local-data" class="danger">重置本机数据</button>
-      </section>
           </div>
           <small id="update-bytes"></small>
         </div>
